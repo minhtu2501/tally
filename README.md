@@ -23,8 +23,8 @@ Requires **macOS 14 Sonoma or later** on Apple silicon or Intel.
 
 Tally is ad-hoc signed but **not notarized** by Apple, so the first launch shows a warning that Apple could not verify it. To open it the first time, do one of the following:
 
-- In Finder, Control-click (or right-click) **Tally** in Applications, choose **Open**, then click **Open** in the dialog.
-- Or try to open Tally once, then go to **System Settings → Privacy & Security**, scroll to the message about Tally, and click **Open Anyway**.
+- Try to open Tally once and close the warning. Then go to **System Settings → Privacy & Security**, scroll to the message about Tally, click **Open Anyway**, and confirm. This works on every supported macOS version.
+- On macOS 14 only, you can instead Control-click (or right-click) **Tally** in Applications, choose **Open**, then click **Open** in the dialog. macOS 15 and later no longer offer this shortcut.
 - Or, in Terminal, remove the download quarantine flag:
 
   ```sh
