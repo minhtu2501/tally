@@ -1,0 +1,277 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		100000000000000000000001 /* TallyEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 100000000000000000000002 /* TallyEngine */; };
+		200000000000000000000001 /* TallyEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 200000000000000000000002 /* TallyEngine */; };
+		200000000000000000000003 /* EditorPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000013 /* EditorPresentation.swift */; };
+		200000000000000000000004 /* TallyEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000014 /* TallyEditorView.swift */; };
+		200000000000000000000005 /* TallyEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000015 /* TallyEditor.swift */; };
+		200000000000000000000006 /* NoteLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000016 /* NoteLibrary.swift */; };
+		200000000000000000000018 /* NotesMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000019 /* NotesMenu.swift */; };
+		20000000000000000000001A /* LegacyDefaultsMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000001B /* LegacyDefaultsMigration.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		100000000000000000000003 /* Tally.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Tally.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		200000000000000000000007 /* TallyEditorTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TallyEditorTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		200000000000000000000013 /* EditorPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/Editor/EditorPresentation.swift; sourceTree = SOURCE_ROOT; };
+		200000000000000000000014 /* TallyEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/Editor/TallyEditorView.swift; sourceTree = SOURCE_ROOT; };
+		200000000000000000000015 /* TallyEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/Editor/TallyEditor.swift; sourceTree = SOURCE_ROOT; };
+		200000000000000000000016 /* NoteLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/App/NoteLibrary.swift; sourceTree = SOURCE_ROOT; };
+		200000000000000000000019 /* NotesMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/App/NotesMenu.swift; sourceTree = SOURCE_ROOT; };
+		20000000000000000000001B /* LegacyDefaultsMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/Settings/LegacyDefaultsMigration.swift; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		100000000000000000000004 /* Tally */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Tally;
+			sourceTree = "<group>";
+		};
+		200000000000000000000008 /* TallyEditorTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = TallyEditorTests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		100000000000000000000005 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (100000000000000000000001 /* TallyEngine in Frameworks */,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		200000000000000000000009 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (200000000000000000000001 /* TallyEngine in Frameworks */,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		100000000000000000000006 = {
+			isa = PBXGroup;
+			children = (100000000000000000000004 /* Tally */, 200000000000000000000008 /* TallyEditorTests */, 200000000000000000000017 /* Editor test sources */, 100000000000000000000007 /* Products */,);
+			sourceTree = "<group>";
+		};
+		100000000000000000000007 /* Products */ = {
+			isa = PBXGroup;
+			children = (100000000000000000000003 /* Tally.app */, 200000000000000000000007 /* TallyEditorTests.xctest */,);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		200000000000000000000017 /* Editor test sources */ = {
+			isa = PBXGroup;
+			children = (200000000000000000000013 /* EditorPresentation.swift */, 200000000000000000000014 /* TallyEditorView.swift */, 200000000000000000000015 /* TallyEditor.swift */, 200000000000000000000016 /* NoteLibrary.swift */, 200000000000000000000019 /* NotesMenu.swift */, 20000000000000000000001B /* LegacyDefaultsMigration.swift */,);
+			name = "Editor test sources";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		100000000000000000000008 /* Tally */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 100000000000000000000009 /* Build configuration list for PBXNativeTarget "Tally" */;
+			buildPhases = (
+				10000000000000000000000A /* Sources */,
+				100000000000000000000005 /* Frameworks */,
+				10000000000000000000000B /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (100000000000000000000004 /* Tally */,);
+			name = Tally;
+			packageProductDependencies = (100000000000000000000002 /* TallyEngine */,);
+			productName = Tally;
+			productReference = 100000000000000000000003 /* Tally.app */;
+			productType = "com.apple.product-type.application";
+		};
+		20000000000000000000000C /* TallyEditorTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 20000000000000000000000D /* Build configuration list for PBXNativeTarget "TallyEditorTests" */;
+			buildPhases = (
+				20000000000000000000000A /* Sources */,
+				200000000000000000000009 /* Frameworks */,
+				20000000000000000000000B /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (200000000000000000000008 /* TallyEditorTests */,);
+			name = TallyEditorTests;
+			packageProductDependencies = (200000000000000000000002 /* TallyEngine */,);
+			productName = TallyEditorTests;
+			productReference = 200000000000000000000007 /* TallyEditorTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		10000000000000000000000C /* Project object */ = {
+			isa = PBXProject;
+			buildConfigurationList = 10000000000000000000000D /* Build configuration list for PBXProject "Tally" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base,);
+			mainGroup = 100000000000000000000006;
+			packageReferences = (10000000000000000000000E /* XCLocalSwiftPackageReference "." */,);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 100000000000000000000007 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (100000000000000000000008 /* Tally */, 20000000000000000000000C /* TallyEditorTests */,);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		10000000000000000000000B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		20000000000000000000000B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		10000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		20000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (200000000000000000000003 /* EditorPresentation.swift in Sources */, 200000000000000000000004 /* TallyEditorView.swift in Sources */, 200000000000000000000005 /* TallyEditor.swift in Sources */, 200000000000000000000006 /* NoteLibrary.swift in Sources */, 200000000000000000000018 /* NotesMenu.swift in Sources */, 20000000000000000000001A /* LegacyDefaultsMigration.swift in Sources */,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		10000000000000000000000F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		100000000000000000000010 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		100000000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0.0;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 minhtu2501. MIT License.";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.minhtu2501.tally;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		100000000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0.0;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 minhtu2501. MIT License.";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.minhtu2501.tally;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		20000000000000000000000E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.minhtu2501.tally.EditorTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		20000000000000000000000F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.minhtu2501.tally.EditorTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		100000000000000000000009 /* Build configuration list for PBXNativeTarget "Tally" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (100000000000000000000011 /* Debug */, 100000000000000000000012 /* Release */,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		10000000000000000000000D /* Build configuration list for PBXProject "Tally" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (10000000000000000000000F /* Debug */, 100000000000000000000010 /* Release */,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		20000000000000000000000D /* Build configuration list for PBXNativeTarget "TallyEditorTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (20000000000000000000000E /* Debug */, 20000000000000000000000F /* Release */,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		10000000000000000000000E /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ".";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		100000000000000000000002 /* TallyEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 10000000000000000000000E /* XCLocalSwiftPackageReference "." */;
+			productName = TallyEngine;
+		};
+		200000000000000000000002 /* TallyEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 10000000000000000000000E /* XCLocalSwiftPackageReference "." */;
+			productName = TallyEngine;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 10000000000000000000000C /* Project object */;
+}

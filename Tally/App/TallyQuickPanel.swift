@@ -1,0 +1,225 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class TallyQuickPanelController: NSObject {
+    private weak var workspace: TallyWorkspace?
+    private var item: NSStatusItem?
+    private var panel: QuickPanel?
+    private var localMonitor: Any?
+    private var outsideMonitor: Any?
+
+    init(workspace: TallyWorkspace) {
+        self.workspace = workspace
+    }
+
+    func install() {
+        guard item == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        self.item = item
+        guard let button = item.button else { return }
+        button.image = NSImage(systemSymbolName: "equal.circle", accessibilityDescription: "Tally")
+        button.image?.isTemplate = true
+        button.toolTip = "Tally"
+        button.target = self
+        button.action = #selector(toggle)
+    }
+
+    @objc private func toggle() {
+        if panel?.isVisible == true {
+            dismiss()
+        } else {
+            show()
+        }
+    }
+
+    private func show() {
+        guard let workspace, let button = item?.button, let window = button.window,
+              let screen = window.screen else { return }
+        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let panel = panel ?? makePanel(workspace: workspace)
+        self.panel = panel
+        let usable = screen.visibleFrame.insetBy(dx: 8, dy: 0)
+        let width = min(552, usable.width)
+        let height = min(360, usable.height)
+        let left = min(max(anchor.midX - width / 2, usable.minX), usable.maxX - width)
+        let top = min(anchor.minY - 4, usable.maxY)
+        panel.setFrame(NSRect(x: left, y: top - height, width: width, height: height), display: true)
+        panel.makeKeyAndOrderFront(nil)
+        workspace.becameActive()
+        workspace.focusEditor(on: .quick)
+        monitorDismissal(panel: panel, statusWindow: window, anchor: anchor)
+    }
+
+    var isVisible: Bool { panel?.isVisible == true }
+
+    func dismiss() {
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        if let outsideMonitor { NSEvent.removeMonitor(outsideMonitor) }
+        localMonitor = nil
+        outsideMonitor = nil
+        panel?.orderOut(nil)
+    }
+
+    private func monitorDismissal(panel: NSPanel, statusWindow: NSWindow, anchor: NSRect) {
+        let mouse: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [mouse, .keyDown]) { [weak self, weak panel, weak statusWindow] event in
+            if event.type == .keyDown {
+                if event.window === panel, event.keyCode == 53 {
+                    self?.dismiss()
+                    return nil
+                }
+            } else if event.window !== panel && event.window !== statusWindow {
+                self?.dismiss()
+            }
+            return event
+        }
+        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouse) { [weak self] _ in
+            // The status item owns its click, including when another app is active.
+            if !anchor.contains(NSEvent.mouseLocation) { self?.dismiss() }
+        }
+    }
+
+    private func makePanel(workspace: TallyWorkspace) -> QuickPanel {
+        let panel = QuickPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 552, height: 360),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+        )
+        panel.title = "Tally Quick Notepad"
+        panel.isReleasedWhenClosed = false
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.workspace = workspace
+        let host = NSHostingView(rootView: QuickNotepadView(workspace: workspace))
+        host.sizingOptions = []
+        panel.contentView = host
+        return panel
+    }
+}
+
+private final class QuickPanel: NSPanel {
+    weak var workspace: TallyWorkspace?
+
+    override var canBecomeKey: Bool { true }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags == .command || flags == [.command, .shift],
+              let editor = firstResponder as? NSTextView else {
+            return super.performKeyEquivalent(with: event)
+        }
+        switch (event.charactersIgnoringModifiers?.lowercased(), flags.contains(.shift)) {
+        case ("z", false): workspace?.undo()
+        case ("z", true): workspace?.redo()
+        case ("a", false): editor.selectAll(nil)
+        case ("c", false): editor.copy(nil)
+        case ("x", false): editor.cut(nil)
+        case ("v", false): editor.paste(nil)
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+}
+
+private struct QuickNotepadView: View {
+    let workspace: TallyWorkspace
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "equal.circle.fill")
+                    .font(.system(size: 19))
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                Menu {
+                    ForEach(workspace.library.recentNotes) { note in
+                        Button {
+                            workspace.library.select(note.id)
+                        } label: {
+                            if note.id == workspace.library.selectedID {
+                                Label(note.title, systemImage: "checkmark")
+                            } else {
+                                Text(note.title)
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("New Notepad") { workspace.library.create() }
+                } label: {
+                    Text(workspace.library.selected?.title ?? "Notepads")
+                        .font(.system(.headline, design: .serif))
+                        .lineLimit(1)
+                }
+                .menuStyle(.borderlessButton)
+                .frame(maxWidth: 275, alignment: .leading)
+                .fixedSize()
+                .accessibilityLabel("Choose Notepad")
+                Spacer()
+                Button { workspace.showWindow() } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Open Full Window")
+                .help("Open Full Window")
+                Menu {
+                    Button("Insert Default Currency") { workspace.insertCurrency() }
+                    Button("Settings…") { workspace.showSettings() }
+                    Divider()
+                    Button("Quit Tally") { workspace.quit() }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("More Actions")
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 47)
+            Divider()
+            if let note = workspace.library.selected, let services = workspace.services {
+                NoteEditor(
+                    host: workspace.editorHost(for: note, services: services, surface: .quick),
+                    content: workspace.makeEditor(for: note, services: services),
+                    text: note.text, isSelected: true
+                )
+                .id(note.id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if workspace.library.selected != nil {
+                ProgressView().controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Button("New Notepad") { workspace.library.create() }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Divider()
+            HStack {
+                if let error = workspace.library.saveError {
+                    Button("Retry Save", systemImage: "exclamationmark.triangle") { workspace.library.retrySaves() }
+                        .help(error)
+                } else if workspace.library.selected != nil {
+                    Label("Saved on this Mac", systemImage: "checkmark.circle")
+                }
+                Spacer()
+                if let rates = workspace.rateSummary {
+                    Text(rates.datedTitle)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .clipShape(.rect(cornerRadius: 13))
+        .overlay {
+            RoundedRectangle(cornerRadius: 13).strokeBorder(.quaternary)
+                .allowsHitTesting(false)
+        }
+    }
+}
