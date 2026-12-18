@@ -7,6 +7,9 @@ final class TallyEditorView: NSView {
     private let scrollView = NSScrollView()
     private var scrollers: ThinScrollers?
     private let gutter = ResultGutter()
+    private let lineNumbers = LineNumberGutter()
+    /// Where each line starts, by the engine's rule. nil after an edit, until the next layout needs it.
+    private var lineStarts: [Int]?
     private var presentation = EditorPresentation.empty
     private var editorFont: NSFont?
     private let divider = ResultsDivider()
@@ -79,11 +82,12 @@ final class TallyEditorView: NSView {
         divider.currentWidth = { [weak self] in self?.gutter.frame.width ?? 0 }
         divider.widthRange = { [weak self] in
             guard let self else { return 0...0 }
-            return self.column.width(chosen: 0, total: self.bounds.width)
-                ... self.column.width(chosen: .greatestFiniteMagnitude, total: self.bounds.width)
+            return self.resultsWidth(chosen: 0) ... self.resultsWidth(chosen: .greatestFiniteMagnitude)
         }
         divider.resize = { [weak self] in self?.resizeResults(to: $0, finished: $1) }
         addSubview(divider)
+        lineNumbers.textView = textView
+        addSubview(lineNumbers)
         addSubview(notice)
         gutter.insertReference = { [weak self] in self?.reuseResult(ofLineAt: $0) }
         gutter.copied = { [weak self] in self?.showNotice("Copied", atLineAt: $0) }
@@ -92,6 +96,10 @@ final class TallyEditorView: NSView {
         NotificationCenter.default.addObserver(
             self, selector: #selector(clipBoundsChanged), name: NSView.boundsDidChangeNotification,
             object: scrollView.contentView
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(selectionChanged), name: NSTextView.didChangeSelectionNotification,
+            object: textView
         )
     }
 
@@ -103,6 +111,7 @@ final class TallyEditorView: NSView {
         editorFont = font
         textView.font = font
         column = ResultsColumn(font: font)
+        lineNumbers.setEditorFont(font)
         needsLayout = true
     }
 
@@ -126,19 +135,16 @@ final class TallyEditorView: NSView {
         needsLayout = true
         guard !bounds.isEmpty else { return }
         layoutSubtreeIfNeeded()
-        if let anchor, let rect = fragmentRect(at: anchor.character) {
-            let clip = scrollView.contentView
-            var target = clip.bounds
-            target.origin.y = rect.minY + anchor.offset
-            let y = clip.constrainBoundsRect(target).minY
-            if abs(y - clip.bounds.minY) > 0.01 {
-                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
-                scrollView.reflectScrolledClipView(clip)
-            }
+        if let anchor {
+            restore(anchor)
             needsLayout = true
             layoutSubtreeIfNeeded()
         }
         window?.invalidateCursorRects(for: divider)
+    }
+
+    private func resultsWidth(chosen: CGFloat?) -> CGFloat {
+        column.width(chosen: chosen, total: bounds.width, lineNumbers: lineNumbers.width(forLineCount: currentLineStarts().count))
     }
 
     private struct ScrollAnchor {
@@ -155,6 +161,17 @@ final class TallyEditorView: NSView {
         let glyph = layout.glyphIndex(for: NSPoint(x: 0, y: max(0, top - origin.y)), in: container)
         let character = layout.characterIndexForGlyph(at: glyph)
         return fragmentRect(at: character).map { ScrollAnchor(character: character, offset: top - $0.minY) }
+    }
+
+    private func restore(_ anchor: ScrollAnchor) {
+        guard let rect = fragmentRect(at: anchor.character) else { return }
+        let clip = scrollView.contentView
+        var target = clip.bounds
+        target.origin.y = rect.minY + anchor.offset
+        let y = clip.constrainBoundsRect(target).minY
+        guard abs(y - clip.bounds.minY) > 0.01 else { return }
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        scrollView.reflectScrolledClipView(clip)
     }
 
     private func fragmentRect(at character: Int) -> NSRect? {
@@ -178,6 +195,7 @@ final class TallyEditorView: NSView {
         }
         colorHighlights()
         gutter.setPalette(palette)
+        lineNumbers.setPalette(palette)
         notice.setPalette(palette)
     }
 
@@ -405,6 +423,7 @@ final class TallyEditorView: NSView {
 
     /// Moves the shown results and colors with an edit, before anything is drawn for it.
     fileprivate func textStorageEdited(_ storage: NSTextStorage, range: NSRange, changeInLength delta: Int) {
+        lineStarts = nil
         // `replaceInsideLines` moves everything once, after its last replacement.
         guard !isReplacingInsideLines else { return }
         let text = (storage.string as NSString).copy() as! NSString
@@ -448,20 +467,82 @@ final class TallyEditorView: NSView {
         for range in uncoloredText { colorHighlights(in: range) }
         uncoloredText = []
         guard !bounds.isEmpty else { return }
-        let gutterWidth = column.width(chosen: chosenResultsWidth, total: bounds.width)
+        let gutterWidth = resultsWidth(chosen: chosenResultsWidth)
+        let numbersWidth = lineNumbers.width(forLineCount: currentLineStarts().count)
         let split = bounds.maxX - gutterWidth
-        scrollView.frame = NSRect(x: bounds.minX, y: bounds.minY, width: bounds.width - gutterWidth, height: bounds.height)
+        // One more digit narrows the text, which can rewrap the lines above the visible ones.
+        let anchor = lineNumbers.frame.width > 0 && lineNumbers.frame.width != numbersWidth ? scrollAnchor() : nil
+        lineNumbers.frame = NSRect(x: bounds.minX, y: bounds.minY, width: numbersWidth, height: bounds.height)
+        scrollView.frame = NSRect(
+            x: bounds.minX + numbersWidth, y: bounds.minY,
+            width: max(0, bounds.width - gutterWidth - numbersWidth), height: bounds.height
+        )
         gutter.frame = NSRect(x: split, y: bounds.minY, width: gutterWidth, height: bounds.height)
         divider.frame = NSRect(
             x: split - ResultsDivider.inputOverlap, y: bounds.minY, width: ResultsDivider.hitWidth, height: bounds.height
         )
         scrollView.layoutSubtreeIfNeeded()
+        if let anchor { restore(anchor) }
+        updateLineNumbers()
         updateGutter()
     }
 
     @objc private func clipBoundsChanged() {
         notice.dismiss()
         needsLayout = true
+    }
+
+    @objc private func selectionChanged() {
+        needsLayout = true
+    }
+
+    private func currentLineStarts() -> [Int] {
+        if let lineStarts { return lineStarts }
+        let starts = LineReference.lineStarts(in: textView.string as NSString)
+        lineStarts = starts
+        return starts
+    }
+
+    /// The characters on screen, including lines that are only partly visible.
+    private func visibleCharacters(_ layout: NSLayoutManager, in container: NSTextContainer) -> NSRange {
+        let origin = textView.textContainerOrigin
+        let glyphs = layout.glyphRange(
+            forBoundingRect: textView.visibleRect.offsetBy(dx: -origin.x, dy: -origin.y), in: container
+        )
+        return layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+    }
+
+    /// Numbers the visible lines, each beside its first visual row.
+    private func updateLineNumbers() {
+        guard let layout = textView.layoutManager, let container = textView.textContainer, let editorFont else { return }
+        let starts = currentLineStarts()
+        let visible = visibleCharacters(layout, in: container)
+        let origin = textView.textContainerOrigin
+        let text = textView.string as NSString
+        let controls = CharacterSet.controlCharacters.union(.newlines)
+        let emptyBaseline = layout.defaultBaselineOffset(for: editorFont)
+        var rows: [LineNumberGutter.Row] = []
+        func add(_ line: Int, baseline: CGFloat) {
+            let y = textView.convert(NSPoint(x: 0, y: baseline + origin.y), to: lineNumbers).y
+            // A few rare line breaks, such as a vertical tab, don't start a new row in the text.
+            if rows.last?.baseline != y { rows.append(LineNumberGutter.Row(number: line + 1, baseline: y)) }
+        }
+
+        var line = starts.firstIndex(atLeast: visible.location)
+        while line < starts.count, starts[line] < NSMaxRange(visible) {
+            let glyph = layout.glyphIndexForCharacter(at: starts[line])
+            let rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            // Line breaks and tabs draw nothing, and their glyphs aren't placed on the baseline.
+            let isControl = Unicode.Scalar(text.character(at: starts[line])).map { controls.contains($0) } ?? false
+            add(line, baseline: rect.minY + (isControl ? emptyBaseline : layout.location(forGlyphAt: glyph).y))
+            line += 1
+        }
+        // The empty last line has no characters, only a place for the caret.
+        if line == starts.count - 1, starts[line] == text.length, layout.extraLineFragmentTextContainer != nil {
+            add(line, baseline: layout.extraLineFragmentRect.minY + emptyBaseline)
+        }
+        let caret = starts.firstIndex(atLeast: textView.selectedRange().location + 1)
+        lineNumbers.show(rows, caretLine: caret)
     }
 
     private func updateGutter() {
@@ -471,13 +552,8 @@ final class TallyEditorView: NSView {
             referenceHelp.show([], in: textView)
             return
         }
-        let visible = textView.visibleRect
         let origin = textView.textContainerOrigin
-        let visibleGlyphs = layout.glyphRange(
-            forBoundingRect: visible.offsetBy(dx: -origin.x, dy: -origin.y),
-            in: container
-        )
-        let visibleCharacters = layout.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
+        let visibleCharacters = visibleCharacters(layout, in: container)
         let end = NSMaxRange(visibleCharacters)
         func visibleRows(_ results: [EditorPresentation.Result]) -> [ResultGutter.Row] {
             var rows: [ResultGutter.Row] = []

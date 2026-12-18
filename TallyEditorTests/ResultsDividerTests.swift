@@ -229,6 +229,9 @@ private final class Fixture {
 
     func scroll(toLineAt character: Int) {
         let layout = view.textView.layoutManager!
+        // Without the text's full height, AppKit moves the scroll position again later.
+        layout.ensureLayout(for: view.textView.textContainer!)
+        view.textView.sizeToFit()
         let rect = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: character), effectiveRange: nil)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: rect.minY + view.textView.textContainerOrigin.y + 4))
         scroll.reflectScrolledClipView(scroll.contentView)

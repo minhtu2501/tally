@@ -4,7 +4,7 @@ Tally is a native macOS calculation notepad. Type one calculation per line on th
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/tally-dark.png">
-  <img src="docs/media/tally-light.png" width="820" alt="A Tally window with a note about a weekend trip. Hotel, dinner, and coffee are tagged by who paid, and results beside each line show a total per person, the cost split three ways, a tip, half a bitcoin and 100 FPT shares in dong, and kilometers in miles.">
+  <img src="docs/media/tally-light.png" width="820" alt="A Tally window with a note about a weekend trip, its lines numbered on the left. Hotel, dinner, and coffee are tagged by who paid, and results beside each line show a total per person, the cost split three ways, a tip, half a bitcoin and 100 FPT shares in dong, and kilometers in miles.">
 </picture>
 
 <sub>Sample prices</sub>
@@ -24,7 +24,7 @@ It downloads the latest release, checks its SHA-256, puts Tally in your Applicat
 ## Features
 
 - **Notepad-style math**: variables (`rent = 1200`), `prev`, `sum` / `total` / `avg` per section, percentages (`20% of 50`, `5 as a % of 20`), and comments.
-- **Reuse results**: click a result to insert a live reference such as `line3`. It updates with its source and follows it when lines move.
+- **Reuse results**: click a result to insert a live reference such as `line3`, the line numbered 3 on the left. It updates with its source and follows it when lines move.
 - **Totals by tag**: add `#an` to any line, then `#an total` adds up those lines.
 - **Units and currencies**: `3 GB to MB`, `0 °C to K`, `100 USD to EUR`, with exchange rates cached for offline use.
 - **Cryptocurrency prices**: `0.5 BTC to VND`, `BTC to USD`, `1000000 VND to ETH` for about 50 coins.
@@ -73,7 +73,7 @@ The first section adds the meal and tip to get 96. `prev` uses the last successf
 
 ## Reuse a result on another line
 
-<img src="docs/media/reuse-result.gif" width="680" alt="Animation: clicking the result 114 USD inserts line2 in the note, which becomes line2 + 10%. Clicking that result inserts line5, divided by 3. Changing 12 to 18 in the first line then updates all three results.">
+<img src="docs/media/reuse-result.gif" width="680" alt="Animation: clicking the result 114 USD inserts line2 in the note, which becomes line2 + 10%. Clicking that result inserts line5, divided by 3. Changing 12 to 18 in line 2 then updates all three results.">
 
 <sub>The pointer is drawn into this animation.</sub>
 

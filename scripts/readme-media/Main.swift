@@ -68,7 +68,7 @@ enum Main {
     }
 
     static func quickNotepad() {
-        let note = "# Lunch run\n3 x 4.50 USD\n2 x 3.25 USD\ntotal\nline4 + 10%\n\n1920 / 16 * 9  // 16:9 video"
+        let note = "# Lunch run\n3 x 4.50 USD\n2 x 3.25 USD\ntotal\nline4 + 10%\n\n1920 / 16 * 9  // 16:9"
         for dark in [false, true] {
             let stage = Stage(.quick, title: "Lunch run", text: note, size: NSSize(width: 552, height: 300), dark: dark)
             write(shadowed(stage.image()), to: "quick-notepad-\(dark ? "dark" : "light").png")

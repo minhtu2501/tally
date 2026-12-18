@@ -15,8 +15,10 @@ struct ResultsColumn: Equatable {
     }
 
     /// The width to show. `chosen` is never changed here, so it returns once there is room for it.
-    func width(chosen: CGFloat?, total: CGFloat) -> CGFloat {
+    /// `lineNumbers` is the part of `total` that the line numbers take from the input side.
+    func width(chosen: CGFloat?, total: CGFloat, lineNumbers: CGFloat = 0) -> CGFloat {
         guard total > 0 else { return 0 }
+        let minimumInputWidth = minimumInputWidth + lineNumbers
         guard total >= minimumWidth + minimumInputWidth else {
             return floor(total * minimumWidth / (minimumWidth + minimumInputWidth))
         }

@@ -39,6 +39,11 @@ public struct LineReference: Equatable, Sendable {
         LineBreaks.count(in: text, NSRange(location: 0, length: offset)) + 1
     }
 
+    /// The UTF-16 offset where every line starts. `lineN` is the line at index N - 1.
+    public static func lineStarts(in text: NSString) -> [Int] {
+        LineBreaks.lineStarts(in: text)
+    }
+
     static func name(for target: Int, avoiding names: Set<String>) -> String {
         var digits = String(target)
         while names.contains("line" + digits) { digits = "0" + digits }
@@ -94,6 +99,22 @@ enum LineBreaks {
             previous = unit
         }
         return count
+    }
+
+    static func lineStarts(in text: NSString) -> [Int] {
+        var units = [unichar](repeating: 0, count: text.length)
+        text.getCharacters(&units, range: NSRange(location: 0, length: units.count))
+        var starts = [0]
+        var previous: unichar = 0
+        for (index, unit) in units.enumerated() {
+            if isBreak(unit) {
+                // The second half of CRLF moves the line start instead of adding a line.
+                if unit == 0x0A, previous == 0x0D { starts.removeLast() }
+                starts.append(index + 1)
+            }
+            previous = unit
+        }
+        return starts
     }
 }
 
