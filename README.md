@@ -18,6 +18,16 @@ Tally is a native macOS calculation notepad. Type one calculation per line on th
 
 Requires **macOS 14 Sonoma or later** on Apple silicon or Intel.
 
+Paste this line into Terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/minhtu2501/tally/main/install.sh | bash
+```
+
+It downloads the latest release, checks its SHA-256, puts Tally in your Applications folder, and opens it. You can [read the script](install.sh) first.
+
+### Install from the DMG
+
 1. Download `Tally-<version>.dmg` from the [Releases](https://github.com/minhtu2501/tally/releases) page.
 2. Open the DMG and drag **Tally** onto **Applications**.
 3. Open Tally from Applications.
