@@ -55,7 +55,7 @@ struct TallyEditor: NSViewRepresentable {
         if !view.textView.string.utf16.elementsEqual(document.utf16) {
             view.replaceDocument(with: document)
         }
-        context.coordinator.evaluate(view.textView.string, using: services, locale: locale)
+        context.coordinator.update(using: services, locale: locale)
     }
 
     static func dismantleNSView(_ view: TallyEditorView, coordinator: Coordinator) {
@@ -71,6 +71,7 @@ struct TallyEditor: NSViewRepresentable {
         private var locale: Locale?
         private var scheduledDocument: String?
         private var publishedDocument: String?
+        private var publishedRevision: Int?
         private var revision = 0
         private var evaluation: Task<Void, Never>?
 
@@ -79,10 +80,54 @@ struct TallyEditor: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView, let services, let locale else { return }
+            guard let textView = notification.object as? NSTextView else { return }
+            publishEdit(of: textView)
+        }
+
+        // A composition can end without changing the text, when the user clicks elsewhere or leaves.
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard view?.isHoldingEdit == true else { return }
+            // The text view is still in the middle of its own edit here.
+            DispatchQueue.main.async { [weak self] in self?.publishHeldEdit() }
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            publishHeldEdit()
+        }
+
+        private func publishHeldEdit() {
+            guard let view, view.isHoldingEdit else { return }
+            publishEdit(of: view.textView)
+        }
+
+        /// Renumbers references first, so the note never stores or calculates with a stale number and
+        /// one undo restores both.
+        private func publishEdit(of textView: NSTextView) {
+            guard view?.settleReferences() != false else {
+                hold()
+                return
+            }
+            guard let services, let locale else { return }
             let source = textView.string
             evaluate(source, using: services, locale: locale)
             document?.wrappedValue = source
+        }
+
+        /// Drops a running evaluation, whose positions no longer match the text.
+        private func hold() {
+            evaluation?.cancel()
+            revision += 1
+            scheduledDocument = nil
+        }
+
+        func update(using services: Services, locale: Locale) {
+            guard let view else { return }
+            if view.isHoldingEdit {
+                self.services = services
+                self.locale = locale
+            } else {
+                evaluate(view.textView.string, using: services, locale: locale)
+            }
         }
 
         func evaluate(_ source: String, using services: Services, locale: Locale) {
@@ -120,14 +165,15 @@ struct TallyEditor: NSViewRepresentable {
             document = nil
         }
 
-        /// Whether the gutter and colors currently show the evaluation of `source`.
+        /// Whether the gutter and colors show the evaluation of `source`, and no newer one is on its way.
         func hasPublished(_ source: String) -> Bool {
-            publishedDocument?.utf16.elementsEqual(source.utf16) == true
+            publishedRevision == revision && publishedDocument?.utf16.elementsEqual(source.utf16) == true
         }
 
         private func publish(_ presentation: EditorPresentation, of source: String, for currentRevision: Int) {
             guard revision == currentRevision else { return }
             publishedDocument = source
+            publishedRevision = currentRevision
             view?.show(presentation)
         }
     }

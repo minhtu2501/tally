@@ -4,7 +4,9 @@ import TallyEngine
 enum TallyServices {
     /// `numberLocale` is the Number Format setting; nil follows the macOS Region for both reading
     /// and showing numbers, so a Vietnamese Mac reads `4,8` as 4.8 and `280.000` as 280000.
-    static func make(snapshot: ExchangeRateSnapshot, precision: Int, numberLocale: Locale? = nil) -> TallyEditor.Services {
+    static func make(
+        snapshot: ExchangeRateSnapshot, stocks: StockSnapshot = StockSnapshot(), precision: Int, numberLocale: Locale? = nil
+    ) -> TallyEditor.Services {
         TallyEditor.Services(
             evaluator: TallyEvaluator(parser: TallyParser(locale: numberLocale ?? .current)),
             context: EvaluationContext(
@@ -12,7 +14,8 @@ enum TallyServices {
                 exchangeRates: snapshot,
                 dates: CalendarDateEvaluator(),
                 clock: SystemEvaluationClock(),
-                timeZones: SystemTimeZoneProvider()
+                timeZones: SystemTimeZoneProvider(),
+                stocks: stocks
             ),
             formatter: ResultsFormatter(base: TallyFormatter(precision: precision), numberLocale: numberLocale)
         )
@@ -23,9 +26,9 @@ private struct ResultsFormatter: ValueFormatting {
     let base: TallyFormatter
     let numberLocale: Locale?
 
-    func format(_ value: Value, locale: Locale) -> String {
+    func format(_ value: Value, locale: Locale, isMarketDerived: Bool) -> String {
         if case .date = value { return base.format(value, locale: locale) }
-        return base.format(value, locale: numberLocale ?? locale)
+        return base.format(value, locale: numberLocale ?? locale, isMarketDerived: isMarketDerived)
     }
 }
 

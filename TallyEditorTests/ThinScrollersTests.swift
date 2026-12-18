@@ -25,7 +25,10 @@ final class ThinScrollersTests: XCTestCase {
 
     private func changePreference() {
         NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
-        RunLoop.main.run(until: .now.addingTimeInterval(0.05))
+        // The observers answer on the main queue, in order, so this block runs after them.
+        var answered = false
+        DispatchQueue.main.async { answered = true }
+        waitUntil("the observers") { answered }
     }
 
     func testEditorUsesThinOverlayScroller() throws {
@@ -59,10 +62,10 @@ final class ThinScrollersTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: .now.addingTimeInterval(0.1))
         func find(_ view: NSView) -> NSScrollView? {
             view as? NSScrollView ?? view.subviews.lazy.compactMap(find).first
         }
+        waitUntil("the scroll view") { find(host)?.verticalScroller?.controlSize == .small }
         let scrollView = try XCTUnwrap(find(host))
         assertThin(scrollView)
         scrollView.scrollerStyle = .legacy

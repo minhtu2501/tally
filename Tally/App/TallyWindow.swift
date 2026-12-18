@@ -50,6 +50,7 @@ struct TallyWindow: View {
         }
         .onChange(of: library.selectedID, initial: true) {
             if let id = library.selectedID { visited.insert(id) }
+            workspace.checkMarketPrices()
         }
         .alert(
             workspace.deletion.prompt?.title ?? "Delete Notepad?",
@@ -172,6 +173,18 @@ struct TallyWindow: View {
     }
 
     private var footer: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            savedAndRates
+            if let coins = workspace.coinStatus { CoinStatusLine(status: coins) }
+            if let stocks = workspace.stockStatus { StockStatusLine(status: stocks) }
+        }
+        .font(.caption)
+        .foregroundStyle(.dimmed)
+        .padding(.horizontal, 22)
+        .padding(.bottom, 10)
+    }
+
+    private var savedAndRates: some View {
         HStack(spacing: 6) {
             if library.selected != nil, !library.hasUnsavedNotes {
                 Label("Saved on this Mac", systemImage: "checkmark.circle")
@@ -188,10 +201,6 @@ struct TallyWindow: View {
                 rateDetails
             }
         }
-        .font(.caption)
-        .foregroundStyle(.dimmed)
-        .padding(.horizontal, 22)
-        .padding(.bottom, 10)
     }
 
     private var rateSymbol: String {
@@ -214,7 +223,36 @@ struct TallyWindow: View {
             Text("Pairs missing from the downloaded table may use bundled fallback rates.")
                 .foregroundStyle(.dimmed)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Refresh Rates") { workspace.refreshRates() }
+            Divider()
+            if let coins = workspace.coinStatus {
+                Text(coins.title).font(.headline)
+                if let error = workspace.coinError {
+                    Text("Coin refresh failed. \(error)").foregroundStyle(.dimmed)
+                }
+                if !coins.missing.isEmpty { Text(coins.detail).foregroundStyle(.dimmed) }
+            } else {
+                Text("Coin prices load when the open note uses a coin, such as 0.5 BTC.")
+                    .foregroundStyle(.dimmed)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            CoinGeckoCredit()
+            Divider()
+            if let stocks = workspace.stockStatus {
+                Text(stocks.title).font(.headline)
+                Text("From \(stocks.credit)").foregroundStyle(.dimmed)
+                if let error = workspace.stockError {
+                    Text("Stock refresh failed. \(error)").foregroundStyle(.dimmed)
+                }
+                if !stocks.missing.isEmpty { Text(stocks.detail).foregroundStyle(.dimmed) }
+            }
+            Text("Stocks on HNX and UPCoM come from VNDirect, and others from Yahoo Finance. Both are unofficial and may be delayed. Each ticker typed with $ in the open note is sent to the one that has it.")
+                .foregroundStyle(.dimmed)
+                .fixedSize(horizontal: false, vertical: true)
+            Link("Data sources and privacy", destination: URL(string: "https://github.com/minhtu2501/tally#data-sources-and-privacy")!)
+            Button("Refresh Rates") {
+                workspace.refreshRates()
+                workspace.checkMarketPrices()
+            }
                 .disabled(workspace.isRefreshing)
         }
         .padding(16)

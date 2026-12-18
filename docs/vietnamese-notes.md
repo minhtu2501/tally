@@ -46,13 +46,18 @@ latest downloaded rates. Blank lines are omitted.
 | **Labels** | Text before the first `:` is a label (`Tạm ứng: 2500000`); a label with nothing after it is a heading. Words in parentheses right after a value annotate it (`3,2(sieuthi)`, `161 (ngàn đồng)`). Labels are dimmed like comments. |
 | **`a + b = c` is note text** | A line with an `=` that is not a `name = expression` assignment shows no result and never an error (`3 + 4 = 7`, `250K + 640K = 890K`). Tally does not check it. Real assignments keep their errors (`price = 3 +`). |
 | **Shorthand and prose** | A number with a glued unknown suffix (`150tr`), a `Label:` line that fails to calculate, or a line with two plain words in a row or non-ASCII words is plain text: no result, no error. Long paragraphs past the parser's token and length limits are text too. A spaced unknown unit (`5 marbles`) still errors. |
+| **Tags** | `#an` after a line's content tags it, and `#an total` / `sum` / `avg` (or `total #an`) adds up the tagged lines above in the whole note. Tags ignore case and Unicode form but keep diacritics (`#an` is not `#ăn`). A tagged line may put words before one trailing amount (`Ăn tối 300K #an` → 300.000); if several amounts are possible (`Phòng 2 300K #an`) it shows nothing. Untagged prose is unchanged. A line that starts with `#` is a heading unless it calculates a tag total. |
+| **References** | `line3` is the result of the note's third line (`Nửa: line3 / 2`), unless the note assigns a variable named `line3`. Tally renumbers references when lines move. In a sentence (`xem line3 nhé`) it is ordinary text and is never changed. A tagged line may end with one (`Ăn tối line3 #an`). |
 | **Precision** | Money shows at most 2 decimals; other numbers 2 decimals, or 3 significant digits below 1, all capped by **Maximum Decimal Places**. |
 
 Fixtures for these rules: `Tests/VietnameseNotes/NoteConventionTests.swift` (run in both `vi_VN` and `en_US`),
-`Tests/VietnameseNotes/VietnameseNotesTests.swift`, and `Tests/Acceptance/NoteFixtures.swift`.
+`Tests/VietnameseNotes/VietnameseNotesTests.swift`, `Tests/Tags/TagTests.swift`, `Tests/References/LineReferenceTests.swift`, and `Tests/Acceptance/NoteFixtures.swift`.
 
 ## Known limitations
 
+- `total #an #minh` is a plain section total with two tags; add `#an total + #minh total` instead.
+- A tagged amount must come last: `Taxi 120K đã trả #an` shows nothing; write `Taxi 120K (đã trả) #an`.
+- Cutting lines and pasting them elsewhere breaks references to them (`line0`), and references inside the pasted text keep their old numbers.
 - Converted amounts carry no `≈` marker.
 - Only VND displays with its currency sign. `50.000đ` (with `đ`) is read as shorthand text, not money.
 - `5 K to °C` reads as 5,000 and shows a conversion error; write `5 kelvin to °C`.

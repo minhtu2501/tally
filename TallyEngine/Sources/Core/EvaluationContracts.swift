@@ -10,11 +10,25 @@ public struct LineResult: Equatable, Sendable {
     public let line: SourceLine
     public let kind: Kind
     public let tokens: [Token]
+    /// Why a line that isn't wrong has nothing to show, as in `#an total` with no tagged lines.
+    public let emptyReason: String?
+    /// References to other lines, without words that are the user's variables.
+    public let references: [LineReference]
+    /// The tickers written on this line and what is known about them, with or without a result.
+    public let stocks: [StockLookup]
+    /// The value was worked out from a coin or stock price, so a fiat amount may be a tiny price worth showing in full.
+    public let isMarketDerived: Bool
 
-    public init(line: SourceLine, kind: Kind, tokens: [Token] = []) {
+    public init(line: SourceLine, kind: Kind, tokens: [Token] = [], emptyReason: String? = nil,
+                references: [LineReference] = [], isMarketDerived: Bool = false,
+                stocks: [StockLookup] = []) {
         self.line = line
         self.kind = kind
         self.tokens = tokens
+        self.emptyReason = emptyReason
+        self.references = references
+        self.isMarketDerived = isMarketDerived
+        self.stocks = stocks
     }
 }
 
@@ -73,18 +87,21 @@ public struct EvaluationContext: Sendable {
     public let dates: any DateEvaluating
     public let clock: any EvaluationClock
     public let timeZones: any TimeZoneProviding
+    public let stocks: any StockPriceProviding
 
     public init(
         units: any UnitProviding,
         exchangeRates: any ExchangeRateProviding,
         dates: any DateEvaluating,
         clock: any EvaluationClock,
-        timeZones: any TimeZoneProviding
+        timeZones: any TimeZoneProviding,
+        stocks: any StockPriceProviding = StockSnapshot()
     ) {
         self.units = units
         self.exchangeRates = exchangeRates
         self.dates = dates
         self.clock = clock
         self.timeZones = timeZones
+        self.stocks = stocks
     }
 }

@@ -5,6 +5,8 @@ struct EditorPresentation: Equatable, Sendable {
     struct Result: Equatable, Sendable {
         let lineOffset: Int
         let text: String
+        /// Where the stock prices on the line come from, shown on hover.
+        var detail: String? = nil
     }
 
     struct Highlight: Equatable, Sendable {
@@ -15,18 +17,39 @@ struct EditorPresentation: Equatable, Sendable {
             switch kind {
             case .number, .date: palette.number
             case .operator, .delimiter, .comment: palette.dimmed
-            case .keyword: palette.keyword
-            case .unit, .currency, .timeZone: palette.unit
+            case .keyword, .reference: palette.keyword
+            case .unit, .currency, .timeZone, .tag: palette.unit
             case .header, .identifier: palette.emphasis
             case .invalid: palette.error
             }
         }
     }
 
+    /// `line3` in the text, with what hovering over it shows.
+    struct Reference: Equatable, Sendable {
+        let range: NSRange
+        let help: String
+    }
+
     let results: [Result]
     let highlights: [Highlight]
+    let references: [Reference]
+    /// Lines that are empty for a reason worth showing on hover.
+    let explanations: [Result]
 
-    static let empty = EditorPresentation(results: [], highlights: [])
+    static let empty = EditorPresentation(results: [], highlights: [], references: [], explanations: [])
+
+    /// The text covered by highlights that differ, or nil when they are all the same.
+    static func changedRange(from old: [Highlight], to new: [Highlight]) -> NSRange? {
+        var start = 0
+        while start < old.count, start < new.count, old[start] == new[start] { start += 1 }
+        var oldEnd = old.count, newEnd = new.count
+        while oldEnd > start, newEnd > start, old[oldEnd - 1] == new[newEnd - 1] {
+            oldEnd -= 1
+            newEnd -= 1
+        }
+        return NSRange.union((old[start..<oldEnd] + new[start..<newEnd]).map(\.range))
+    }
 
     /// Moves results and colors with their text after an edit that replaced `oldRange` in the
     /// previous text with `newLength` characters, so unchanged lines keep both until the next
@@ -35,19 +58,43 @@ struct EditorPresentation: Equatable, Sendable {
         let oldEnd = NSMaxRange(oldRange)
         let delta = newLength - oldRange.length
 
-        let results = self.results.compactMap { result -> Result? in
+        func moved(_ result: Result) -> Result? {
             Self.adjustedLineOffset(result.lineOffset, replacing: oldRange, newLength: newLength, isLineStart: isLineStart)
-                .map { Result(lineOffset: $0, text: result.text) }
+                .map { Result(lineOffset: $0, text: result.text, detail: result.detail) }
         }
-        let highlights = self.highlights.compactMap { highlight -> Highlight? in
-            if NSMaxRange(highlight.range) <= oldRange.location { return highlight }
-            guard highlight.range.location >= oldEnd else { return nil }
-            return Highlight(
-                range: NSRange(location: highlight.range.location + delta, length: highlight.range.length),
-                kind: highlight.kind
-            )
+        func moved(_ range: NSRange) -> NSRange? {
+            if NSMaxRange(range) <= oldRange.location { return range }
+            return range.location >= oldEnd ? NSRange(location: range.location + delta, length: range.length) : nil
         }
-        return EditorPresentation(results: results, highlights: highlights)
+        // When a deleted line's result meets the next line's, the next line keeps its own.
+        func moved(_ results: [Result]) -> [Result] {
+            results.reduce(into: []) { kept, result in
+                guard let result = moved(result) else { return }
+                if kept.last?.lineOffset == result.lineOffset { kept.removeLast() }
+                kept.append(result)
+            }
+        }
+        return EditorPresentation(
+            results: moved(results),
+            highlights: highlights.compactMap { highlight in
+                moved(highlight.range).map { Highlight(range: $0, kind: highlight.kind) }
+            },
+            references: references.compactMap { reference in
+                moved(reference.range).map { Reference(range: $0, help: reference.help) }
+            },
+            explanations: moved(explanations)
+        )
+    }
+
+    /// Moves everything past small replacements inside lines, such as `line9` becoming `line10`,
+    /// in one pass. A replaced reference keeps its color.
+    func adjusted(for shift: TextShift) -> EditorPresentation {
+        EditorPresentation(
+            results: results.map { Result(lineOffset: shift($0.lineOffset), text: $0.text, detail: $0.detail) },
+            highlights: highlights.map { Highlight(range: shift($0.range), kind: $0.kind) },
+            references: references.map { Reference(range: shift($0.range), help: $0.help) },
+            explanations: explanations.map { Result(lineOffset: shift($0.lineOffset), text: $0.text) }
+        )
     }
 
     /// Where a line that started at `offset` starts after the edit, or nil when the edit removed its start.
@@ -63,22 +110,44 @@ struct EditorPresentation: Equatable, Sendable {
         return nil
     }
 
-    private init(results: [Result], highlights: [Highlight]) {
+    private init(results: [Result], highlights: [Highlight], references: [Reference], explanations: [Result]) {
         self.results = results
         self.highlights = highlights
+        self.references = references
+        self.explanations = explanations
     }
 
     init(results: [LineResult], formatter: any ValueFormatting, locale: Locale) throws {
         var formatted: [Result] = []
         var highlights: [Highlight] = []
+        var references: [Reference] = []
+        var explanations: [Result] = []
 
         for result in results {
             try Task.checkCancellation()
+            let stocks = result.stocks.map { $0.explanation(locale: locale) }
+            var text = ""
             if case let .value(value) = result.kind {
-                let text = formatter.format(value, locale: locale)
-                if !text.isEmpty {
-                    formatted.append(Result(lineOffset: result.line.utf16Offset, text: text))
+                text = formatter.format(value, locale: locale, isMarketDerived: result.isMarketDerived)
+            }
+            if !text.isEmpty {
+                let detail = stocks.isEmpty ? nil : stocks.joined(separator: "\n\n")
+                formatted.append(Result(lineOffset: result.line.utf16Offset, text: text, detail: detail))
+            }
+
+            let reasons = (result.emptyReason.map { [$0] } ?? []) + stocks
+            if text.isEmpty, !reasons.isEmpty {
+                explanations.append(Result(lineOffset: result.line.utf16Offset, text: reasons.joined(separator: "\n\n")))
+            }
+            for reference in result.references {
+                let line = result.line.number + 1
+                var help = reference.emptyReason(on: line)
+                if reference.target > 0, reference.target < line, case let .value(value) = results[reference.target - 1].kind {
+                    let isMarketDerived = results[reference.target - 1].isMarketDerived
+                    help = "Line \(reference.target): \(formatter.format(value, locale: locale, isMarketDerived: isMarketDerived))"
                 }
+                let range = result.line.documentRange(for: reference.range)
+                references.append(Reference(range: NSRange(location: range.location, length: range.length), help: help))
             }
 
             let lineLength = result.line.text.utf16.count
@@ -94,6 +163,52 @@ struct EditorPresentation: Equatable, Sendable {
             }
         }
 
-        self.init(results: formatted, highlights: highlights)
+        self.init(results: formatted, highlights: highlights, references: references, explanations: explanations)
+    }
+}
+
+/// Where offsets end up after several separate replacements, given in text order.
+struct TextShift {
+    private let replacements: [(range: NSRange, delta: Int, newLocation: Int)]
+
+    init(_ replacements: [(range: NSRange, text: String)]) {
+        var total = 0
+        self.replacements = replacements.map { replacement in
+            let delta = replacement.text.utf16.count - replacement.range.length
+            defer { total += delta }
+            return (replacement.range, delta, replacement.range.location + total)
+        }
+    }
+
+    /// The replaced ranges in the new text.
+    var newRanges: [NSRange] {
+        replacements.map { NSRange(location: $0.newLocation, length: $0.range.length + $0.delta) }
+    }
+
+    func callAsFunction(_ offset: Int) -> Int {
+        // The last replacement that starts before the offset.
+        var low = 0, high = replacements.count
+        while low < high {
+            let middle = (low + high) / 2
+            if replacements[middle].range.location < offset { low = middle + 1 } else { high = middle }
+        }
+        guard low > 0 else { return offset }
+        let last = replacements[low - 1]
+        let newLength = last.range.length + last.delta
+        let past = offset - NSMaxRange(last.range)
+        return past >= 0 ? last.newLocation + newLength + past
+            : last.newLocation + min(offset - last.range.location, newLength)
+    }
+
+    func callAsFunction(_ range: NSRange) -> NSRange {
+        let start = self(range.location)
+        return NSRange(location: start, length: self(NSMaxRange(range)) - start)
+    }
+}
+
+extension NSRange {
+    /// The smallest range that covers all of them, or nil when there are none.
+    static func union(_ ranges: [NSRange]) -> NSRange? {
+        ranges.first.map { ranges.reduce($0, NSUnionRange) }
     }
 }

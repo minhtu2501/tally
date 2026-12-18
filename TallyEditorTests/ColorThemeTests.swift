@@ -39,6 +39,14 @@ final class ColorThemeTests: XCTestCase {
         XCTAssertNil(palette.selection)
     }
 
+    func testTagsUseTheThemesUnitColorAndDifferFromText() {
+        let tag = EditorPresentation.Highlight(range: NSRange(location: 0, length: 3), kind: .tag)
+        for palette in ColorTheme.allCases.map(\.palette) {
+            XCTAssertEqual(tag.color(in: palette), palette.unit)
+            for name in appearances { XCTAssertNotEqual(resolve(tag.color(in: palette), name), resolve(palette.text, name)) }
+        }
+    }
+
     func testEveryThemeHasALightAndADarkVariant() {
         for theme in ColorTheme.allCases {
             let palette = theme.palette
@@ -132,7 +140,11 @@ final class ColorThemeTests: XCTestCase {
         let systemSelection = text.selectedTextAttributes[.backgroundColor] as? NSColor
 
         // AppKit settles the new scroll position on the next run loop pass.
-        RunLoop.main.run(until: .now.addingTimeInterval(0.1))
+        var earlier = CGFloat.nan
+        waitUntil("the scroll position") {
+            defer { earlier = scroll.contentView.bounds.minY }
+            return earlier == scroll.contentView.bounds.minY
+        }
         view.layoutSubtreeIfNeeded()
         let position = scroll.contentView.bounds.minY
         XCTAssertGreaterThan(position, 4_000)

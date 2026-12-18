@@ -222,12 +222,7 @@ private final class LiveEditor {
     }
 
     private func waitForEvaluation() {
-        let deadline = Date.now.addingTimeInterval(2)
-        let expected = view.textView.string
-        RunLoop.main.run(until: .now.addingTimeInterval(0.15))
-        while Date.now < deadline, !coordinator.hasPublished(expected) {
-            RunLoop.main.run(until: .now.addingTimeInterval(0.02))
-        }
+        waitUntil("the evaluation") { coordinator.hasPublished(view.textView.string) }
         view.layoutSubtreeIfNeeded()
     }
 

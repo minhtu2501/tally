@@ -126,7 +126,7 @@ private final class QuickPanel: NSPanel {
     }
 }
 
-private struct QuickNotepadView: View {
+struct QuickNotepadView: View {
     let workspace: TallyWorkspace
 
     var body: some View {
@@ -200,23 +200,29 @@ private struct QuickNotepadView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
-            HStack {
-                if let error = workspace.library.saveError {
-                    Button("Retry Save", systemImage: "exclamationmark.triangle") { workspace.library.retrySaves() }
-                        .help(error)
-                } else if workspace.library.selected != nil {
-                    Label("Saved on this Mac", systemImage: "checkmark.circle")
+            VStack(alignment: .trailing, spacing: 3) {
+                HStack {
+                    if let error = workspace.library.saveError {
+                        Button("Retry Save", systemImage: "exclamationmark.triangle") { workspace.library.retrySaves() }
+                            .help(error)
+                    } else if workspace.library.selected != nil {
+                        Label("Saved on this Mac", systemImage: "checkmark.circle")
+                    }
+                    Spacer()
+                    if let rates = workspace.rateSummary {
+                        Text(rates.datedTitle)
+                    }
                 }
-                Spacer()
-                if let rates = workspace.rateSummary {
-                    Text(rates.datedTitle)
-                }
+                if let coins = workspace.coinStatus { CoinStatusLine(status: coins) }
+                if let stocks = workspace.stockStatus { StockStatusLine(status: stocks) }
             }
             .font(.caption)
             .foregroundStyle(.dimmed)
             .padding(.horizontal, 14)
-            .frame(height: 34)
+            .padding(.vertical, 6)
+            .frame(minHeight: 34)
         }
+        .onChange(of: workspace.library.selectedID) { workspace.checkMarketPrices() }
         .themed(workspace.preferences.colorTheme)
         .background(Color(nsColor: workspace.preferences.colorTheme.palette.windowBackground))
         .clipShape(.rect(cornerRadius: 13))

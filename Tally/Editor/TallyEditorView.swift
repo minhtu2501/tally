@@ -1,4 +1,5 @@
 import AppKit
+import TallyEngine
 
 @MainActor
 final class TallyEditorView: NSView {
@@ -15,9 +16,28 @@ final class TallyEditorView: NSView {
     private var systemSelection: [NSAttributedString.Key: Any] = [:]
     private var systemInsertionPoint: NSColor?
     private var dragAnchor: ScrollAnchor?
+    private let notice = EditorNotice()
+    private var referenceHelp = HelpAreas()
+    /// Lines edited since the last evaluation, whose colors may be out of date.
+    private var editedLines: NSRange?
+    /// New text that may have picked up a neighbor's color, or lost its own.
+    private var uncoloredText: [NSRange] = []
+    /// The text before the edit being processed.
+    private var previousText: NSString = ""
+    /// Follows references through the user's edits until `settleReferences()` writes their new numbers.
+    private var referenceTracker: LineReferenceTracker?
+    /// The view is changing text itself, so there is nothing for references to follow.
+    private var isRewriting = false
+    private var isReplacingInsideLines = false
 
     /// Reports divider changes; `nil` restores the default. `finished` is false while dragging.
     var onResultsResize: ((_ width: CGFloat?, _ finished: Bool) -> Void)?
+
+    /// Where results are copied; tests keep the user's clipboard out of it.
+    var pasteboard: NSPasteboard {
+        get { gutter.pasteboard }
+        set { gutter.pasteboard = newValue }
+    }
 
     init() {
         // Explicit TextKit 1 gives the gutter and syntax colors the same layout manager as editing.
@@ -64,6 +84,9 @@ final class TallyEditorView: NSView {
         }
         divider.resize = { [weak self] in self?.resizeResults(to: $0, finished: $1) }
         addSubview(divider)
+        addSubview(notice)
+        gutter.insertReference = { [weak self] in self?.reuseResult(ofLineAt: $0) }
+        gutter.copied = { [weak self] in self?.showNotice("Copied", atLineAt: $0) }
 
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(
@@ -155,25 +178,48 @@ final class TallyEditorView: NSView {
         }
         colorHighlights()
         gutter.setPalette(palette)
+        notice.setPalette(palette)
     }
 
-    private func colorHighlights() {
+    /// Colors the whole note, or only the highlights that touch `range`.
+    private func colorHighlights(in range: NSRange? = nil) {
         guard let layout = textView.layoutManager else { return }
         let length = textView.textStorage?.length ?? 0
-        if length > 0 {
-            layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: length))
-        }
+        let whole = NSRange(location: 0, length: length)
+        let range = range.map { NSIntersectionRange($0, whole) } ?? whole
+        guard range.length > 0 else { return }
+        clearColors(in: range)
         let palette = theme.palette
-        for highlight in presentation.highlights where NSMaxRange(highlight.range) <= length {
-            layout.addTemporaryAttribute(
-                .foregroundColor, value: highlight.color(in: palette), forCharacterRange: highlight.range
-            )
+        for highlight in presentation.highlights
+        where NSMaxRange(highlight.range) <= length && NSIntersectionRange(highlight.range, range).length > 0 {
+            color(highlight, in: palette, layout)
         }
     }
 
-    /// Applies an external change (undo, the other surface) by replacing only the range that
-    /// differs, so unchanged text keeps its colors, results, layout and scroll position.
+    private func color(_ highlight: EditorPresentation.Highlight, in palette: ThemePalette, _ layout: NSLayoutManager) {
+        layout.addTemporaryAttribute(.foregroundColor, value: highlight.color(in: palette), forCharacterRange: highlight.range)
+        if highlight.kind == .reference {
+            layout.addTemporaryAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, forCharacterRange: highlight.range)
+        }
+    }
+
+    private func clearColors(in range: NSRange) {
+        textView.layoutManager?.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
+        textView.layoutManager?.removeTemporaryAttribute(.underlineStyle, forCharacterRange: range)
+    }
+
+    /// Applies an external change (undo, the other surface) by replacing only the ranges that
+    /// differ, so unchanged text keeps its colors, results, layout and scroll position.
     func replaceDocument(with document: String) {
+        // The user's own unfinished edit reaches the document first.
+        guard !isHoldingEdit, !textView.hasMarkedText() else { return }
+        let wasRewriting = isRewriting
+        isRewriting = true
+        defer { isRewriting = wasRewriting }
+        // Renumbered references are spread over the note; replace them one by one.
+        let renumbered = DocumentDifference.renumberedReferences(from: textView.string as NSString, to: document as NSString)
+        if !renumbered.isEmpty { replaceInsideLines(renumbered) }
+
         let current = textView.string as NSString
         let target = document as NSString
         let currentLength = current.length
@@ -196,11 +242,16 @@ final class TallyEditorView: NSView {
             if composed.location < start { suffix = max(0, targetLength - NSMaxRange(composed)) }
             suffix = min(suffix, currentLength - prefix, targetLength - prefix)
         }
-        let oldRange = NSRange(location: prefix, length: currentLength - prefix - suffix)
-        let newRange = NSRange(location: prefix, length: targetLength - prefix - suffix)
+        var oldRange = NSRange(location: prefix, length: currentLength - prefix - suffix)
+        var newRange = NSRange(location: prefix, length: targetLength - prefix - suffix)
         guard oldRange.length > 0 || newRange.length > 0 else { return }
 
         let selection = textView.selectedRange()
+        // Of several equal edits, such as which of two line breaks went away, take the one at the caret.
+        let slide = DocumentDifference.slide(from: oldRange, in: current, to: newRange, in: target, caret: selection.location)
+        oldRange.location -= slide
+        newRange.location -= slide
+        let shift = TextShift([(oldRange, target.substring(with: newRange))])
         textView.replaceCharacters(in: oldRange, with: target.substring(with: newRange))
         if let editorFont, let storage = textView.textStorage, newRange.length > 0 {
             storage.addAttribute(.font, value: editorFont, range: newRange)
@@ -208,39 +259,194 @@ final class TallyEditorView: NSView {
                 storage.addAttribute(.foregroundColor, value: theme.palette.text, range: newRange)
             }
         }
-        let length = targetLength
-        let start = min(selection.location, length)
-        textView.setSelectedRange(NSRange(location: start, length: min(selection.length, length - start)))
+        var selected = shift(selection)
+        // Text that comes back at the caret goes before it, as when it was typed.
+        if selection.length == 0, oldRange.length == 0, selection.location == oldRange.location {
+            selected.location = NSMaxRange(newRange)
+        }
+        textView.setSelectedRange(selected)
+    }
+
+    // MARK: References to other lines
+
+    /// An input method is composing over an edit that moved lines. References still have their old
+    /// numbers, so the text must not be evaluated or saved until `settleReferences()` succeeds.
+    var isHoldingEdit: Bool { referenceTracker != nil }
+
+    /// Writes the new numbers of references whose lines moved, as part of the edit that moved them.
+    /// Returns false while an input method is composing; call it again when the composition ends.
+    func settleReferences() -> Bool {
+        guard let tracker = referenceTracker else { return true }
+        guard !textView.hasMarkedText() else { return false }
+        referenceTracker = nil
+        let changes = tracker.changes
+        guard !changes.isEmpty else { return true }
+
+        isRewriting = true
+        defer { isRewriting = false }
+        guard textView.shouldChangeText(
+            inRanges: changes.map { NSValue(range: $0.range) }, replacementStrings: changes.map(\.text)
+        ) else { return true }
+        replaceInsideLines(changes)
+        textView.didChangeText()
+        return true
+    }
+
+    /// The text system widens an edit that also changes attributes, as input methods do while composing.
+    private func charactersChanged(in range: NSRange, changeInLength delta: Int, of text: NSString) -> NSRange {
+        var (start, end) = (range.location, NSMaxRange(range))
+        let old = previousText
+        guard end - delta <= old.length else { return range }
+        while start < min(end, end - delta), text.character(at: start) == old.character(at: start) { start += 1 }
+        while end > start, end - delta > start, text.character(at: end - 1) == old.character(at: end - delta - 1) { end -= 1 }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// Follows one of the user's edits. Runs for every keystroke, so it only looks at the edited text
+    /// until a line break comes or goes.
+    private func followReferences(replacing oldRange: NSRange, newLength: Int, in text: NSString) {
+        let previous = previousText
+        previousText = text
+        let isNativeUndo = textView.allowsUndo
+            && (textView.undoManager?.isUndoing == true || textView.undoManager?.isRedoing == true)
+        guard !isRewriting, !isNativeUndo, NSMaxRange(oldRange) <= previous.length else { return }
+        let inserted = text.substring(with: NSRange(location: oldRange.location, length: newLength)) as NSString
+        if referenceTracker == nil, LineReferenceTracker.movesLines(replacing: oldRange, in: previous, with: inserted) {
+            referenceTracker = LineReferenceTracker(text: previous)
+        }
+        referenceTracker?.follow(replacing: oldRange, in: previous, with: inserted, giving: text)
+    }
+
+    /// Replaces short ranges that contain no line breaks, such as reference numbers, without
+    /// disturbing anything between them.
+    private func replaceInsideLines(_ changes: [(range: NSRange, text: String)]) {
+        guard let storage = textView.textStorage, let layout = textView.layoutManager else { return }
+        let selection = textView.selectedRange()
+        isReplacingInsideLines = true
+        for change in changes.reversed() { storage.replaceCharacters(in: change.range, with: change.text) }
+        isReplacingInsideLines = false
+        previousText = (storage.string as NSString).copy() as! NSString
+
+        let shift = TextShift(changes)
+        presentation = presentation.adjusted(for: shift)
+        editedLines = editedLines.map { shift($0) }
+        uncoloredText = uncoloredText.map { shift($0) }
+        gutter.moveRows { shift($0) }
+        let replaced = NSMutableIndexSet()
+        for range in shift.newRanges {
+            replaced.add(in: range)
+            clearColors(in: range)
+        }
+        let palette = theme.palette
+        for highlight in presentation.highlights where replaced.intersects(in: highlight.range) {
+            color(highlight, in: palette, layout)
+        }
+        textView.setSelectedRange(shift(selection))
+        needsLayout = true
+    }
+
+    /// Inserts a reference to the result of the line that starts at `offset`.
+    func reuseResult(ofLineAt offset: Int) {
+        if textView.hasMarkedText() {
+            // Keep what is being composed, as clicking elsewhere in the text does.
+            textView.unmarkText()
+            textView.inputContext?.discardMarkedText()
+            guard !textView.hasMarkedText() else { return }
+        }
+        let text = textView.string as NSString
+        guard offset <= text.length else { return }
+        var selection = textView.selectedRange()
+        let source = LineReference.lineNumber(at: offset, in: text)
+        let caret = LineReference.lineNumber(at: selection.location, in: text)
+        guard source <= caret else {
+            showNotice("Results can be reused on the lines below them.", atLineAt: offset)
+            return
+        }
+
+        var inserted = LineReference.name(forLine: source, in: text as String)
+        if source == caret {
+            var end = 0
+            text.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: offset, length: 0))
+            selection = NSRange(location: end, length: 0)
+            inserted = "\n" + inserted
+        } else {
+            let spaces = CharacterSet.whitespacesAndNewlines
+            if selection.location > 0, let before = Unicode.Scalar(text.character(at: selection.location - 1)),
+               before != "(", !spaces.contains(before) { inserted = " " + inserted }
+            let end = NSMaxRange(selection)
+            if end < text.length, let after = Unicode.Scalar(text.character(at: end)),
+               after != ")", !spaces.contains(after) { inserted += " " }
+        }
+        notice.dismiss()
+        window?.makeFirstResponder(textView)
+        textView.setSelectedRange(selection)
+        textView.insertText(inserted, replacementRange: selection)
+        textView.scrollRangeToVisible(textView.selectedRange())
+    }
+
+    private func showNotice(_ message: String, atLineAt offset: Int) {
+        guard let row = gutter.rowFrame(atLine: offset) else { return }
+        notice.show(message, near: convert(row, from: gutter), in: bounds)
     }
 
     func show(_ presentation: EditorPresentation) {
-        guard presentation != self.presentation else { return }
-        let recolor = presentation.highlights != self.presentation.highlights
+        // Even the same results must color the edited lines: new text has no color yet, and text whose
+        // highlight the edit broke still has its old one.
+        guard presentation != self.presentation || editedLines != nil else { return }
+        let changed = EditorPresentation.changedRange(from: self.presentation.highlights, to: presentation.highlights)
         self.presentation = presentation
-        if recolor { colorHighlights() }
+        // Color only what this evaluation changed, and the lines edited since the last one.
+        let recolored = NSRange.union([changed, editedLines].compactMap { $0 })
+        editedLines = nil
+        uncoloredText = []
+        if let recolored { colorHighlights(in: recolored) }
         needsLayout = true
     }
 
     /// Moves the shown results and colors with an edit, before anything is drawn for it.
     fileprivate func textStorageEdited(_ storage: NSTextStorage, range: NSRange, changeInLength delta: Int) {
-        let text = storage.string as NSString
+        // `replaceInsideLines` moves everything once, after its last replacement.
+        guard !isReplacingInsideLines else { return }
+        let text = (storage.string as NSString).copy() as! NSString
+        let replaced = range
+        let range = charactersChanged(in: range, changeInLength: delta, of: text)
+        if range.length == 0, delta == 0 {
+            // The same text again, such as 1 typed over 1: nothing moves and nothing will be evaluated.
+            uncoloredText.append(replaced)
+            editedLines = NSRange.union([editedLines, replaced].compactMap { $0 })
+            needsLayout = true
+            return
+        }
         let oldRange = NSRange(location: range.location, length: range.length - delta)
         let isLineStart = { (offset: Int) in
             offset == 0 || (offset <= text.length && text.character(at: offset - 1) == 0x0A)
         }
+        notice.dismiss()
+        followReferences(replacing: oldRange, newLength: range.length, in: text)
         presentation = presentation.adjusted(replacing: oldRange, newLength: range.length, isLineStart: isLineStart)
         gutter.moveRows {
             EditorPresentation.adjustedLineOffset($0, replacing: oldRange, newLength: range.length, isLineStart: isLineStart)
         }
-        // The layout manager already moved its color runs; drop any that bled onto edited text.
-        if let layout = textView.layoutManager, range.length > 0 {
-            layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
+        // The layout manager hears about this edit only after it ends, so its colors have to wait for
+        // the layout pass that comes before drawing.
+        func moved(_ earlier: NSRange) -> NSRange {
+            let start = earlier.location <= range.location ? earlier.location : max(range.location, earlier.location + delta)
+            let end = NSMaxRange(earlier) <= range.location ? NSMaxRange(earlier) : max(start, NSMaxRange(earlier) + delta)
+            return NSRange(location: start, length: end - start)
         }
+        uncoloredText = uncoloredText.map(moved) + [range]
+        // A line break also edits the line after it, whose text may have the color of the line it left.
+        let affected = NSRange(location: range.location, length: min(range.length + 1, text.length - range.location))
+        // Replaced text lost its color even where it stayed the same.
+        let lines = text.lineRange(for: NSUnionRange(affected, replaced))
+        editedLines = editedLines.map { NSUnionRange(moved($0), lines) } ?? lines
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
+        for range in uncoloredText { colorHighlights(in: range) }
+        uncoloredText = []
         guard !bounds.isEmpty else { return }
         let gutterWidth = column.width(chosen: chosenResultsWidth, total: bounds.width)
         let split = bounds.maxX - gutterWidth
@@ -254,13 +460,15 @@ final class TallyEditorView: NSView {
     }
 
     @objc private func clipBoundsChanged() {
+        notice.dismiss()
         needsLayout = true
     }
 
     private func updateGutter() {
-        guard !presentation.results.isEmpty, let layout = textView.layoutManager,
-              let container = textView.textContainer, let editorFont else {
-            gutter.display([], font: nil)
+        guard !(presentation.results.isEmpty && presentation.references.isEmpty && presentation.explanations.isEmpty),
+              let layout = textView.layoutManager, let container = textView.textContainer, let editorFont else {
+            gutter.display([], explanations: [], font: nil)
+            referenceHelp.show([], in: textView)
             return
         }
         let visible = textView.visibleRect
@@ -271,20 +479,32 @@ final class TallyEditorView: NSView {
         )
         let visibleCharacters = layout.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
         let end = NSMaxRange(visibleCharacters)
-        var visibleResults: [ResultGutter.Row] = []
-
-        for result in presentation.results {
-            guard result.lineOffset >= visibleCharacters.location else { continue }
-            guard result.lineOffset < end else { break }
-            let glyph = layout.glyphIndexForCharacter(at: result.lineOffset)
-            let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-                .offsetBy(dx: origin.x, dy: origin.y)
-            let rect = textView.convert(fragment, to: gutter)
-            if rect.maxY > gutter.bounds.minY, rect.minY < gutter.bounds.maxY {
-                visibleResults.append(ResultGutter.Row(result: result, rect: rect))
+        func visibleRows(_ results: [EditorPresentation.Result]) -> [ResultGutter.Row] {
+            var rows: [ResultGutter.Row] = []
+            for result in results {
+                guard result.lineOffset >= visibleCharacters.location else { continue }
+                guard result.lineOffset < end else { break }
+                let glyph = layout.glyphIndexForCharacter(at: result.lineOffset)
+                let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                    .offsetBy(dx: origin.x, dy: origin.y)
+                let rect = textView.convert(fragment, to: gutter)
+                if rect.maxY > gutter.bounds.minY, rect.minY < gutter.bounds.maxY {
+                    rows.append(ResultGutter.Row(result: result, rect: rect))
+                }
             }
+            return rows
         }
-        gutter.display(visibleResults, font: editorFont)
+        gutter.display(visibleRows(presentation.results), explanations: visibleRows(presentation.explanations), font: editorFont)
+
+        var help: [HelpAreas.Area] = []
+        for reference in presentation.references {
+            guard reference.range.location >= visibleCharacters.location else { continue }
+            guard NSMaxRange(reference.range) <= end else { break }
+            let glyphs = layout.glyphRange(forCharacterRange: reference.range, actualCharacterRange: nil)
+            let rect = layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
+            help.append(HelpAreas.Area(rect: rect, text: reference.help))
+        }
+        referenceHelp.show(help, in: textView)
     }
 }
 
@@ -300,6 +520,40 @@ extension TallyEditorView: NSTextStorageDelegate {
     }
 }
 
+/// Tooltips for parts of a view. Views don't retain tooltip owners, so this does.
+@MainActor
+private struct HelpAreas {
+    struct Area: Equatable {
+        let rect: NSRect
+        let text: String
+    }
+
+    private var areas: [Area] = []
+    private var tags: [NSView.ToolTipTag] = []
+    private var owners: [NSString] = []
+
+    mutating func show(_ areas: [Area], in view: NSView) {
+        guard areas != self.areas else { return }
+        for tag in tags { view.removeToolTip(tag) }
+        self.areas = areas
+        owners = areas.map { $0.text as NSString }
+        tags = zip(areas, owners).map { view.addToolTip($0.rect, owner: $1, userData: nil) }
+    }
+}
+
+/// A result. Clicking it reuses the result; Command-click and the context menu also copy it.
+@MainActor
+private final class ResultButton: NSButton {
+    var lineOffset = 0
+    private(set) var isCommandClick = false
+
+    override func mouseDown(with event: NSEvent) {
+        isCommandClick = event.modifierFlags.contains(.command)
+        super.mouseDown(with: event)
+        isCommandClick = false
+    }
+}
+
 @MainActor
 private final class ResultGutter: NSView {
     struct Row {
@@ -308,7 +562,12 @@ private final class ResultGutter: NSView {
     }
 
     weak var scrollView: NSScrollView?
-    private var buttons: [Int: NSButton] = [:]
+    /// Both take the offset of the result's line.
+    var insertReference: (Int) -> Void = { _ in }
+    var copied: (Int) -> Void = { _ in }
+    var pasteboard = NSPasteboard.general
+    private var buttons: [Int: ResultButton] = [:]
+    private var explanationHelp = HelpAreas()
     private let horizontalInset: CGFloat = 14
     private var palette = ColorTheme.standard.palette
 
@@ -345,10 +604,12 @@ private final class ResultGutter: NSView {
 
     /// Keeps each result's button attached to its line when an edit moves line offsets.
     func moveRows(_ offset: (Int) -> Int?) {
-        var moved: [Int: NSButton] = [:]
-        for (old, button) in buttons {
+        var moved: [Int: ResultButton] = [:]
+        // When a deleted line's result meets the next line's, the next line keeps its own.
+        for (old, button) in buttons.sorted(by: { $0.key > $1.key }) {
             if let new = offset(old), moved[new] == nil {
                 moved[new] = button
+                button.lineOffset = new
             } else {
                 button.removeFromSuperview()
             }
@@ -356,20 +617,28 @@ private final class ResultGutter: NSView {
         buttons = moved
     }
 
-    func display(_ rows: [Row], font: NSFont?) {
+    func rowFrame(atLine offset: Int) -> NSRect? { buttons[offset]?.frame }
+
+    func display(_ rows: [Row], explanations: [Row], font: NSFont?) {
+        explanationHelp.show(explanations.map {
+            HelpAreas.Area(rect: NSRect(x: 0, y: $0.rect.minY, width: bounds.width, height: $0.rect.height), text: $0.result.text)
+        }, in: self)
         var remaining = buttons
-        var next: [Int: NSButton] = [:]
+        var next: [Int: ResultButton] = [:]
         let inset = min(horizontalInset, bounds.width / 8)
         let labelWidth = bounds.width - 2 * inset
 
         for row in rows {
             let result = row.result
             let button = remaining.removeValue(forKey: result.lineOffset) ?? makeButton()
-            if button.title != result.text {
+            let copyHelp = "Click to reuse on a line below. ⌘-click to copy \(result.text)"
+            let help = result.detail.map { "\($0)\n\n\(copyHelp)" } ?? copyHelp
+            if button.title != result.text || button.toolTip != help {
                 button.title = result.text
-                button.toolTip = "Copy \(result.text)"
-                button.setAccessibilityLabel("Copy result, \(result.text)")
+                button.toolTip = help
+                button.setAccessibilityLabel("Result, \(result.text)")
             }
+            button.lineOffset = result.lineOffset
             button.frame = NSRect(x: inset, y: row.rect.minY, width: labelWidth, height: row.rect.height)
             if let font {
                 let available = (button.cell as? NSButtonCell)?.titleRect(forBounds: button.bounds).width ?? labelWidth
@@ -391,19 +660,53 @@ private final class ResultGutter: NSView {
         return NSFont(descriptor: font.fontDescriptor, size: max(readableSize, font.pointSize * width / titleWidth)) ?? font
     }
 
-    private func makeButton() -> NSButton {
-        let button = NSButton(title: "", target: self, action: #selector(copyResult(_:)))
+    private func makeButton() -> ResultButton {
+        let button = ResultButton(title: "", target: self, action: #selector(clickResult(_:)))
         button.isBordered = false
         button.contentTintColor = palette.result
         button.alignment = .right
         button.lineBreakMode = .byTruncatingTail
+        button.setAccessibilityHelp("Inserts a reference to this result at the insertion point")
+        button.setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "Insert Reference") { [weak self, weak button] in
+                button.map { self?.insertReference($0.lineOffset) } != nil
+            },
+            NSAccessibilityCustomAction(name: "Copy Result") { [weak self, weak button] in
+                button.map { self?.copy($0) } != nil
+            },
+        ])
+        let menu = NSMenu()
+        for (title, action) in [("Copy Result", #selector(copyFromMenu(_:))), ("Insert Reference", #selector(insertFromMenu(_:)))] {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = WeakButton(button: button)
+        }
+        button.menu = menu
         addSubview(button)
         return button
     }
 
-    @objc private func copyResult(_ sender: NSButton) {
-        let pasteboard = NSPasteboard.general
+    /// The button owns its menu, so the menu must not own the button.
+    private final class WeakButton {
+        weak var button: ResultButton?
+        init(button: ResultButton) { self.button = button }
+    }
+
+    @objc private func clickResult(_ sender: ResultButton) {
+        if sender.isCommandClick { copy(sender) } else { insertReference(sender.lineOffset) }
+    }
+
+    @objc private func copyFromMenu(_ sender: NSMenuItem) {
+        if let button = (sender.representedObject as? WeakButton)?.button { copy(button) }
+    }
+
+    @objc private func insertFromMenu(_ sender: NSMenuItem) {
+        if let button = (sender.representedObject as? WeakButton)?.button { insertReference(button.lineOffset) }
+    }
+
+    private func copy(_ button: ResultButton) {
         pasteboard.clearContents()
-        pasteboard.setString(sender.title, forType: .string)
+        pasteboard.setString(button.title, forType: .string)
+        copied(button.lineOffset)
     }
 }

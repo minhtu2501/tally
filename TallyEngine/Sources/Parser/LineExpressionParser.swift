@@ -54,6 +54,7 @@ struct LineExpressionParser {
     private var cursor = 0
     /// The line starts with a `Label:` prefix, so a failure reads as note text rather than an error.
     private(set) var hasLabel = false
+    private var contentStart = 0
     /// The line is a label or heading with nothing to calculate.
     private(set) var isText = false
     /// A number carries a glued word suffix that may be note shorthand, as in `150tr`.
@@ -61,13 +62,21 @@ struct LineExpressionParser {
     /// The line has an `=` that is not a `name = expression` assignment, as in `3 + 4 = 7`.
     /// Such a line is a written-out sum in a note, never a calculation or an error.
     private(set) var hasEquation = false
+    /// The line calculates with `#tag total`.
+    private(set) var usesTagTotal = false
+    /// The name in `name = expression`, even when the expression fails.
+    private(set) var assignedName: String?
 
-    init(lexemes: [ParserLexeme]) {
+    /// With `readsTagTotals`, tags are part of the calculation; otherwise it ends at the first one.
+    init(lexemes: [ParserLexeme], readsTagTotals: Bool = false) {
         self.lexemes = lexemes
-        switch lexemes.last?.highlight {
-        case .comment, .header: codeEnd = lexemes.count - 1
-        default: codeEnd = lexemes.count
-        }
+        codeEnd = lexemes.firstIndex { lexeme in
+            switch lexeme.kind {
+            case .trivia: return true
+            case .tag: return !readsTagTotals
+            default: return false
+            }
+        } ?? lexemes.count
     }
 
     var tokens: [Token] {
@@ -83,10 +92,7 @@ struct LineExpressionParser {
             }
         }
 
-        if let colon = labelColon() {
-            hasLabel = true
-            for index in 0...colon { lexemes[index].highlight = .comment }
-            cursor = colon + 1
+        if skipLabel() {
             if cursor == codeEnd {
                 isText = true
                 return .comment
@@ -108,6 +114,7 @@ struct LineExpressionParser {
                 throw failure("Expected a variable name before '='.")
             }
             name = first.spelling
+            assignedName = name
             cursor += 2
         } else {
             name = nil
@@ -119,10 +126,39 @@ struct LineExpressionParser {
         return .expression(expression)
     }
 
+    /// `Ăn tối 300K`: the one amount or expression that ends a tagged line after plain words.
+    /// nil when it isn't clear which amount is meant.
+    mutating func parseTrailingAmount() throws -> ParsedLine.Kind? {
+        _ = skipLabel()
+        // `Mua $FPT #an` is one share, but the 300K in `Mua $FPT 300K #an` stays the amount.
+        guard var start = (cursor..<codeEnd).first(where: {
+            lexemes[$0].startsWithAmount || LineReference.target(of: lexemes[$0].spelling) != nil
+        }) ?? (cursor..<codeEnd).first(where: { lexemes[$0].isTicker }),
+              isNumber(lexemes[start]) || lexemes[start].isWord || lexemes[start].isTicker else { return nil }
+        while start > cursor, ["(", "₫"].contains(lexemes[start - 1].grammarText) { start -= 1 }
+        guard start > cursor else { return nil }
+        let before = lexemes[start - 1]
+        guard before.highlight != .operator, before.isWord || before.isTicker || [")", ",", ";", ".", ":"].contains(before.spelling) else { return nil }
+        for index in cursor..<start { lexemes[index].highlight = .comment }
+        cursor = start
+        let expression = try parseExpression(minimum: Precedence.conversion.rawValue, depth: 0)
+        return current == nil ? .expression(expression) : nil
+    }
+
+    /// Dims a `Label:` prefix and moves past it.
+    private mutating func skipLabel() -> Bool {
+        guard let colon = labelColon() else { return false }
+        hasLabel = true
+        for index in 0...colon { lexemes[index].highlight = .comment }
+        cursor = colon + 1
+        contentStart = cursor
+        return true
+    }
+
     /// The first `:` after at least one word, as in `Tạm ứng: 150` or `Total (net): 5 + 3`.
     private func labelColon() -> Int? {
         guard let colon = lexemes[..<codeEnd].firstIndex(where: { $0.grammarText == ":" }) else { return nil }
-        return lexemes[..<colon].contains(where: \.isWord) ? colon : nil
+        return lexemes[..<colon].contains(where: { $0.isWord || $0.isTicker }) ? colon : nil
     }
 
     /// True when an unparseable line reads as sentence text: two plain words in a row, as in
@@ -135,14 +171,29 @@ struct LineExpressionParser {
                lexeme.spelling.contains(where: { $0.isLetter && !$0.isASCII }) {
                 return true
             }
-            if let previous, previous.isWord, lexeme.isWord,
-               previous.highlight == .identifier, lexeme.highlight == .identifier,
+            if let previous, previous.isTicker || (previous.isWord && previous.highlight == .identifier),
+               lexeme.isWord, lexeme.highlight == .identifier,
                lexeme.range.location > previous.end {
                 return true
             }
             previous = lexeme
         }
         return false
+    }
+
+    /// Words such as `line3` in the calculation. Text that didn't parse is still searched, so a
+    /// half-typed line keeps its references. In a sentence, only a word beside an operator counts.
+    func references(isText: Bool) -> [LineReference] {
+        let content = lexemes[contentStart..<codeEnd]
+        let isSentence = isText && zip(content, content.dropFirst()).contains { word, next in
+            word.isWord && next.isWord && word.highlight == .identifier && next.highlight == .identifier
+        }
+        return content.indices.compactMap { index in
+            let lexeme = content[index]
+            guard lexeme.isWord, lexeme.highlight != .comment, let target = LineReference.target(of: lexeme.spelling) else { return nil }
+            let besideOperator = [index - 1, index + 1].contains { content.indices.contains($0) && content[$0].highlight == .operator }
+            return isSentence && !besideOperator ? nil : LineReference(target: target, range: lexeme.range)
+        }
     }
 
     private var current: ParserLexeme? { peek() }
@@ -276,7 +327,7 @@ struct LineExpressionParser {
 
     private func canStartOperand(_ token: ParserLexeme?) -> Bool {
         guard let token else { return false }
-        return ["+", "-", "−"].contains(token.grammarText) || canStartModuloOperand(token)
+        return token.isTicker || ["+", "-", "−"].contains(token.grammarText) || canStartModuloOperand(token)
     }
 
     private func canStartModuloOperand(_ token: ParserLexeme?) -> Bool {
@@ -293,12 +344,16 @@ struct LineExpressionParser {
 
     private mutating func parsePrimary(depth: Int) throws -> Expression {
         guard let token = current else { throw failure("Expected an expression.") }
+        if let total = parseTagTotal() { return total }
         switch token.kind {
         case .number:
             return parseMeasurement(of: parseNumber())
         case .date:
             cursor += 1
             return Expression(kind: .date(.literal(token.spelling, timeZone: nil)), range: token.range)
+        case let .ticker(ticker):
+            cursor += 1
+            return Expression(kind: .stock(ticker), range: token.range)
         case .word where token.spelling == "₫" && peek(1).map(isNumber) == true:
             // `₫50.000`: the dong sign before an amount.
             lexemes[cursor].highlight = .currency
@@ -319,6 +374,24 @@ struct LineExpressionParser {
         default:
             throw failure("Expected a number, variable, or expression in parentheses.")
         }
+    }
+
+    /// `#an total` or `total #an`.
+    private mutating func parseTagTotal() -> Expression? {
+        guard let first = current, let second = peek(1) else { return nil }
+        let kind: Expression.Kind
+        if case let .tag(tag) = first.kind, let aggregation = aggregation(for: second.grammarText) {
+            kind = .tagTotal(aggregation, tag: tag)
+            lexemes[cursor + 1].highlight = .keyword
+        } else if case let .tag(tag) = second.kind, let aggregation = aggregation(for: first.grammarText) {
+            kind = .tagTotal(aggregation, tag: tag)
+            lexemes[cursor].highlight = .keyword
+        } else {
+            return nil
+        }
+        cursor += 2
+        usesTagTotal = true
+        return spanning(kind, from: first.range, through: second.range)
     }
 
     private func isNumber(_ token: ParserLexeme) -> Bool {
@@ -366,9 +439,15 @@ struct LineExpressionParser {
     }
 
     private mutating func parseMeasurement(of expression: Expression) -> Expression {
+        if let token = current, case let .ticker(ticker) = token.kind {
+            // `100 $FPT` is 100 shares at the price of one.
+            cursor += 1
+            let share = Expression(kind: .stock(ticker), range: token.range)
+            return spanning(.binary(.multiply, left: expression, right: share), from: expression.range, through: token.range)
+        }
         guard let token = current, isProviderSymbol(token) else { return expression }
         let currency = Self.currencyCode(for: token.spelling)
-        if currency == nil, token.range.location == expression.range.location + expression.range.length {
+        if currency.map(CoinCatalog.isCoin) ?? true, token.range.location == expression.range.location + expression.range.length {
             hasGluedSuffix = true
         }
         lexemes[cursor].highlight = currency == nil ? .unit : .currency
@@ -379,7 +458,7 @@ struct LineExpressionParser {
     }
 
     private static func currencyCode(for word: String) -> String? {
-        currencyCodes.contains(word) ? word : currencyWords[word.lowercased()]
+        currencyCodes.contains(word) ? word : currencyWords[word.lowercased()] ?? (CoinCatalog.isCoin(word) ? word : nil)
     }
 
     private func isProviderSymbol(_ token: ParserLexeme) -> Bool {
@@ -411,10 +490,12 @@ struct LineExpressionParser {
             target = .unit(token.spelling)
             lexemes[cursor].highlight = .unit
         case .currency:
-            target = .currency(Self.currencyCode(for: token.spelling) ?? token.spelling.uppercased())
+            target = .currency(Self.currencyCode(for: token.spelling) ?? token.spelling)
             lexemes[cursor].highlight = .currency
         case .ambiguous, .timeZone:
             target = .symbol(Self.currencyWords[token.grammarText] ?? token.spelling)
+            // What `line3` or `prev` holds is only known later, but a currency is a currency.
+            if Self.currencyCode(for: token.spelling) != nil { lexemes[cursor].highlight = .currency }
         }
         cursor += 1
         return spanning(.conversion(expression, to: target), from: expression.range, through: token.range)
@@ -423,7 +504,7 @@ struct LineExpressionParser {
     private func conversionFamily(of expression: Expression) -> ConversionFamily {
         switch expression.kind {
         case .quantity: return .unit
-        case .money: return .currency
+        case .money, .stock: return .currency
         case .date: return .timeZone
         case let .conversion(_, target):
             switch target {

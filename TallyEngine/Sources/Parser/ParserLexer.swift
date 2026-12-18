@@ -7,6 +7,10 @@ struct ParserLexeme {
         case word
         case punctuation
         case trivia
+        /// A `#tag`, as its `TagName` key.
+        case tag(String)
+        /// `$FPT`.
+        case ticker(StockTicker)
         case invalid(String)
     }
 
@@ -22,8 +26,16 @@ struct ParserLexeme {
         return spelling
     }
 
+    /// A number or date, or a misspelled one such as `1,23,4`.
+    var startsWithAmount: Bool { range.length > 0 && spelling.first?.isNumber == true }
+
     var isWord: Bool {
         if case .word = kind { return true }
+        return false
+    }
+
+    var isTicker: Bool {
+        if case .ticker = kind { return true }
         return false
     }
 }
@@ -43,6 +55,13 @@ enum NumberSeparators: Equatable, Sendable {
     var grouping: Character { self == .commaDecimal ? "." : "," }
 }
 
+enum TagName {
+    /// Tags match whatever their case and Unicode form, and keep their diacritics: `#an` is not `#ăn`.
+    static func key(_ name: some StringProtocol) -> String {
+        name.precomposedStringWithCanonicalMapping.lowercased().precomposedStringWithCanonicalMapping
+    }
+}
+
 struct ParserLexer {
     static let maximumLineLength = 16_384
     private static let maximumTokens = 256
@@ -55,12 +74,15 @@ struct ParserLexer {
 
     private let text: String
     private let separators: NumberSeparators
+    /// Reads `#tag` as part of the calculation, for `#tag total`, instead of as a note after it.
+    private let readsTagTotals: Bool
     private var index: String.Index
     private var offset = 0
 
-    init(_ text: String, separators: NumberSeparators = .periodDecimal) {
+    init(_ text: String, separators: NumberSeparators = .periodDecimal, readsTagTotals: Bool = false) {
         self.text = text
         self.separators = separators
+        self.readsTagTotals = readsTagTotals
         index = text.startIndex
     }
 
@@ -74,6 +96,18 @@ struct ParserLexer {
 
             let start = index
             let startOffset = offset
+            if let tagEnd = tagEnd(at: index) {
+                if readsTagTotals {
+                    lexemes.append(scanTag(to: tagEnd))
+                    continue
+                }
+                // A line that starts with a tag is a heading, like `#Dinner`.
+                if !lexemes.isEmpty {
+                    lexemes += scanTagsAndNotes()
+                    break
+                }
+            }
+
             if character == "#" || (character == "/" && next == "/") {
                 let header = character == "#" && lexemes.isEmpty && hasHeaderMarker()
                 let range = SourceRange(location: startOffset, length: text[start...].utf16.count)
@@ -132,6 +166,11 @@ struct ParserLexer {
                 advance()
                 kind = .punctuation
                 highlight = .delimiter
+            case "$" where StockTicker.scan(text[start...]) != nil:
+                let (ticker, length) = StockTicker.scan(text[start...])!
+                for _ in 0..<length { advance() }
+                kind = .ticker(ticker)
+                highlight = .currency
             default:
                 advance()
                 kind = .invalid("Unexpected character.")
@@ -159,6 +198,52 @@ struct ParserLexer {
         guard let character = current else { return }
         offset += character.utf16.count
         text.formIndex(after: &index)
+    }
+
+    private mutating func scanTag(to end: String.Index) -> ParserLexeme {
+        let start = index
+        let startOffset = offset
+        while index < end { advance() }
+        return ParserLexeme(
+            kind: .tag(TagName.key(text[start..<end].dropFirst())), spelling: String(text[start..<end]),
+            range: SourceRange(location: startOffset, length: offset - startOffset), highlight: .tag
+        )
+    }
+
+    /// Everything from the first tag after a line's content: tags, with any other text as comments.
+    /// A `//` or a plain `#` comments out the rest.
+    private mutating func scanTagsAndNotes() -> [ParserLexeme] {
+        var lexemes: [ParserLexeme] = []
+        var note: (start: Int, end: Int)?
+        func noteLexeme() -> [ParserLexeme] {
+            guard let note else { return [] }
+            return [ParserLexeme(kind: .trivia, spelling: "", range: SourceRange(location: note.start, length: note.end - note.start),
+                                 highlight: .comment)]
+        }
+        while let character = current {
+            if let end = tagEnd(at: index) {
+                lexemes += noteLexeme()
+                note = nil
+                lexemes.append(scanTag(to: end))
+            } else if character == "#" || (character == "/" && next == "/") {
+                lexemes += noteLexeme()
+                note = (offset, offset + text[index...].utf16.count)
+                break
+            } else {
+                let start = offset
+                advance()
+                if !character.isWhitespace { note = (note?.start ?? start, offset) }
+            }
+        }
+        return lexemes + noteLexeme()
+    }
+
+    /// The end of a tag that starts here: `#` and a letter, then letters, digits, `_` or `-`.
+    private func tagEnd(at start: String.Index) -> String.Index? {
+        guard text[start] == "#" else { return nil }
+        let name = text[text.index(after: start)...]
+        guard name.first?.isLetter == true else { return nil }
+        return name.firstIndex { !($0.isLetter || Self.isDigit($0) || $0 == "_" || $0 == "-") } ?? text.endIndex
     }
 
     private func hasHeaderMarker() -> Bool {

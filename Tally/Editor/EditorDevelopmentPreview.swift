@@ -72,7 +72,7 @@ private struct PreviewEngine: Evaluator, ValueFormatting, UnitProviding, Exchang
         return LineResult(line: line, kind: .value(value), tokens: tokens)
     }
 
-    func format(_ value: Value, locale: Locale) -> String {
+    func format(_ value: Value, locale: Locale, isMarketDerived: Bool) -> String {
         switch value {
         case let .number(amount): amount.formatted(.number.locale(locale))
         case let .percentage(fraction): fraction.formatted(.percent.locale(locale))

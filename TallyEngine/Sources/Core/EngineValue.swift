@@ -35,5 +35,12 @@ public enum Value: Equatable, Sendable {
 }
 
 public protocol ValueFormatting: Sendable {
-    func format(_ value: Value, locale: Locale) -> String
+    /// `isMarketDerived` comes from the line's result; see `LineResult.isMarketDerived`.
+    func format(_ value: Value, locale: Locale, isMarketDerived: Bool) -> String
+}
+
+public extension ValueFormatting {
+    func format(_ value: Value, locale: Locale) -> String {
+        format(value, locale: locale, isMarketDerived: false)
+    }
 }

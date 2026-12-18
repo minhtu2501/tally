@@ -12,18 +12,33 @@ final class TallyWorkspace {
     let deletion: NoteDeletionFlow
     let preferences: TallyPreferences
     private let currencyRates: CurrencyRateService
+    private let coinPrices: CoinPriceService
+    private let stockPrices: StockPriceService
+    private let showsMenuBarItem: Bool
 
     private(set) var services: TallyEditor.Services?
     private(set) var rateSummary: RateSummary?
     private(set) var rateError: String?
     private(set) var isRefreshing = false
+    /// Nil while the open note uses no coin.
+    private(set) var coinStatus: CoinPriceStatus?
+    private(set) var coinError: String?
+    /// Nil while the open note uses no ticker.
+    private(set) var stockStatus: StockPriceStatus?
+    private(set) var stockError: String?
     private(set) var shortcutError: String?
     private(set) var activeShortcut: GlobalShortcut?
 
     @ObservationIgnored private var editors: [Surface: [UUID: TallyEditorHost]] = [:]
     @ObservationIgnored private var snapshot: ExchangeRateSnapshot?
-    @ObservationIgnored private var refreshAttempt: Date?
+    @ObservationIgnored private var coinPriceTable: [String: CoinPrice] = [:]
+    @ObservationIgnored private var stockSnapshot = StockSnapshot()
+    @ObservationIgnored private var used = MarketSymbols()
+    @ObservationIgnored private var priceCheck: Task<Void, Never>?
+    @ObservationIgnored private var coinExpiry: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var rateChecks: Task<Void, Never>?
+    @ObservationIgnored private var wakeObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var openWorkspace: (() -> Void)?
     @ObservationIgnored private var openSettings: (() -> Void)?
     @ObservationIgnored private weak var window: NSWindow?
@@ -35,11 +50,15 @@ final class TallyWorkspace {
         if let self, !self.isRecordingShortcut { self.toggleWindow() }
     }
 
-    init(root: URL, defaults: UserDefaults) {
+    /// `showsMenuBarItem` is false when the windows are only drawn offscreen, for the README.
+    init(root: URL, defaults: UserDefaults, currencyRates: CurrencyRateService? = nil, showsMenuBarItem: Bool = true) {
+        self.showsMenuBarItem = showsMenuBarItem
         library = NoteLibrary(root: root, defaults: defaults)
         deletion = NoteDeletionFlow(library: library)
         preferences = TallyPreferences(defaults: defaults)
-        currencyRates = CurrencyRateService(cacheURL: root.appending(path: "exchange-rates.json"))
+        self.currencyRates = currencyRates ?? CurrencyRateService(cacheURL: root.appending(path: "exchange-rates.json"))
+        coinPrices = CoinPriceService(scheduleURL: root.appending(path: "coin-requests.json"))
+        stockPrices = StockPriceService(cacheURL: root.appending(path: "stock-prices.json"))
         // NSApp doesn't exist yet when SwiftUI creates the workspace. Apply the stored appearance
         // before the first window appears so a launch never flashes the wrong one.
         launchObserver = NotificationCenter.default.addObserver(
@@ -57,7 +76,7 @@ final class TallyWorkspace {
     func start(openWorkspace: @escaping () -> Void, openSettings: @escaping () -> Void) {
         self.openWorkspace = openWorkspace
         self.openSettings = openSettings
-        quickPanel.install()
+        if showsMenuBarItem { quickPanel.install() }
         if localeObserver == nil {
             // Number input follows the macOS Region, so rebuild the parser when it changes.
             localeObserver = NotificationCenter.default.addObserver(
@@ -69,26 +88,154 @@ final class TallyWorkspace {
         if activeShortcut == nil, let stored = preferences.hotKey {
             setShortcut(stored)
         }
+        if rateChecks == nil { keepRatesCurrent() }
         becameActive()
     }
 
     func becameActive() {
         library.retrySaves()
-        if let snapshot { rateSummary = RateSummary(snapshot: snapshot) }
-        if refreshAttempt.map({ Date.now.timeIntervalSince($0) > 12 * 3600 }) ?? true {
+        if snapshot == nil {
             refreshRates()
+        } else {
+            Task { await checkRates() }
         }
+        checkMarketPrices()
+    }
+
+    /// Looks for coins and tickers in the open note once typing pauses, so a half-typed ticker is not
+    /// looked up, then asks for fresh prices if it has any. The price services decide whether a
+    /// request is due, so this is safe to call on every edit.
+    func checkMarketPrices() {
+        priceCheck?.cancel()
+        priceCheck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            let text = library.selected?.text ?? ""
+            let parser = TallyParser(locale: preferences.numberStyle.locale ?? .current)
+            let symbols = await Task.detached(priority: .utility) { parser.marketSymbols(in: text) }.value
+            guard !Task.isCancelled else { return }
+            used = symbols
+            updateCoinStatus()
+            updateStockStatus()
+            refreshCoinPrices()
+            refreshStockPrices()
+        }
+    }
+
+    /// Runs apart from `priceCheck`, so typing never cancels a request that is already on its way.
+    private func refreshCoinPrices() {
+        let coins = used.coins
+        let isActive = isNoteOnScreen
+        Task { [weak self, coinPrices] in
+            do {
+                try await coinPrices.refresh(for: coins, isActive: isActive)
+                self?.coinError = nil
+            } catch {
+                self?.coinError = error.localizedDescription
+            }
+            await self?.showCoinPrices()
+        }
+    }
+
+    /// Shows the current coin prices and comes back when the first of them expires, even if the app is
+    /// left untouched until then.
+    private func showCoinPrices() async {
+        use(await coinPrices.prices())
+        let expiry = await coinPrices.nextExpiry()
+        coinExpiry?.cancel()
+        coinExpiry = expiry.map { expiry in
+            Task { [weak self] in
+                // This clock keeps running while the Mac sleeps.
+                try? await Task.sleep(for: .seconds(max(1, expiry.timeIntervalSinceNow)))
+                if !Task.isCancelled { await self?.showCoinPrices() }
+            }
+        }
+    }
+
+    private func refreshStockPrices() {
+        let tickers = used.tickers
+        let isActive = isNoteOnScreen
+        Task { [weak self, stockPrices] in
+            do {
+                try await stockPrices.refresh(for: tickers, isActive: isActive)
+                self?.stockError = nil
+            } catch {
+                self?.stockError = error.localizedDescription
+            }
+            self?.use(await stockPrices.snapshot())
+        }
+    }
+
+    /// The quick notepad takes typing without activating the app, so it counts as active by itself.
+    private var isNoteOnScreen: Bool {
+        quickPanel.isVisible || (NSApp.isActive && window?.isVisible == true)
+    }
+
+    private func use(_ prices: [String: CoinPrice]) {
+        guard prices != coinPriceTable else { return }
+        coinPriceTable = prices
+        updateResultFormat()
+        updateCoinStatus()
+    }
+
+    private func use(_ stocks: StockSnapshot) {
+        guard stocks != stockSnapshot else { return }
+        stockSnapshot = stocks
+        updateResultFormat()
+        updateStockStatus()
+    }
+
+    private func updateStockStatus() {
+        let status = used.tickers.isEmpty ? nil : stockSnapshot.status(for: used.tickers)
+        if status != stockStatus { stockStatus = status }
+    }
+
+    private func updateCoinStatus() {
+        let status = used.coins.isEmpty ? nil : snapshot?.with(coinPrices: coinPriceTable).coinStatus(for: used.coins)
+        if status != coinStatus { coinStatus = status }
+    }
+
+    /// Tally can stay in the menu bar for days without being activated, so the rates are also checked
+    /// every hour and after the Mac wakes, once the network has had a moment to come back.
+    func keepRatesCurrent(
+        every interval: Duration = .seconds(60 * 60), afterWake delay: Duration = .seconds(10),
+        notifications: NotificationCenter = NSWorkspace.shared.notificationCenter
+    ) {
+        rateChecks = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                guard let self else { return }
+                await checkRates()
+            }
+        }
+        wakeObserver = notifications.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                try? await Task.sleep(for: delay)
+                await self?.checkRates()
+            }
+        }
+    }
+
+    /// Refreshes the rates if the table may be out of date; the service decides.
+    func checkRates() async {
+        // The table can turn stale just by being left alone.
+        if let snapshot { rateSummary = RateSummary(snapshot: snapshot) }
+        guard await currencyRates.needsRefresh() else { return }
+        refreshRates()
+        await refreshTask?.value
     }
 
     func refreshRates() {
         guard refreshTask == nil else { return }
         isRefreshing = true
         rateError = nil
-        refreshAttempt = .now
-        refreshTask = Task { [weak self, currencyRates] in
+        refreshTask = Task { [weak self, currencyRates, stockPrices] in
             // Restore cached or bundled quotes before starting any network request.
             if self?.snapshot == nil {
                 let cached = await currencyRates.snapshot()
+                self?.stockSnapshot = await stockPrices.snapshot()
                 self?.use(cached)
             }
             do {
@@ -106,7 +253,7 @@ final class TallyWorkspace {
     func updateResultFormat() {
         if let snapshot {
             services = TallyServices.make(
-                snapshot: snapshot, precision: preferences.precision, numberLocale: preferences.numberStyle.locale
+                snapshot: snapshot.with(coinPrices: coinPriceTable), stocks: stockSnapshot, precision: preferences.precision, numberLocale: preferences.numberStyle.locale
             )
         }
     }
@@ -115,6 +262,7 @@ final class TallyWorkspace {
         self.snapshot = snapshot
         rateSummary = RateSummary(snapshot: snapshot)
         updateResultFormat()
+        updateCoinStatus()
     }
 
     func trackWindow(_ window: NSWindow) {
@@ -229,6 +377,7 @@ final class TallyWorkspace {
         undo.setActionName("Typing")
         if needsGroup { undo.endUndoGrouping() }
         library.edit(note, text: text)
+        checkMarketPrices()
         for surface in Surface.allCases {
             editors[surface]?[note.id]?.synchronize(text)
         }

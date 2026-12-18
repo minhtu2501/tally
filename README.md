@@ -1,18 +1,13 @@
 # Tally
 
-Tally is a native macOS calculation notepad. Type one calculation per line on the left. The results on the right update as you edit. Click a result to copy its formatted value.
+Tally is a native macOS calculation notepad. Type one calculation per line on the left. The results on the right update as you edit. Click a result to reuse it on a line below, or Command-click to copy it.
 
-<!-- Screenshot placeholder: add docs/screenshot.png (taken with a fictional note, no personal data) and show it here with ![Tally](docs/screenshot.png). -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/tally-dark.png">
+  <img src="docs/media/tally-light.png" width="820" alt="A Tally window with a note about a weekend trip. Hotel, dinner, and coffee are tagged by who paid, and results beside each line show a total per person, the cost split three ways, a tip, half a bitcoin and 100 FPT shares in dong, and kilometers in miles.">
+</picture>
 
-## Features
-
-- **Notepad-style math**: variables (`rent = 1200`), `prev`, `sum` / `total` / `avg` per section, percentages (`20% of 50`, `5 as a % of 20`), and comments.
-- **Units and currencies**: `3 GB to MB`, `0 °C to K`, `100 USD to EUR`, with exchange rates cached for offline use.
-- **Dates and time zones**: `time in Tokyo`, `PST to ICT`, `today + 3 weeks`.
-- **Notes in your own language**: decimal commas, `x` for multiply, `K`/`M` scales, labels, and plain sentences never show errors. See [docs/vietnamese-notes.md](docs/vietnamese-notes.md).
-- **Light, dark, or system appearance** with five color themes, and a draggable divider between calculations and results.
-- **Menu bar quick notepad** and an optional global shortcut for the full window.
-- **Several notepads**, autosaved locally as JSON. No account, no analytics, no API keys.
+<sub>Sample prices</sub>
 
 ## Install
 
@@ -26,7 +21,21 @@ curl -fsSL https://raw.githubusercontent.com/minhtu2501/tally/main/install.sh | 
 
 It downloads the latest release, checks its SHA-256, puts Tally in your Applications folder, and opens it. You can [read the script](install.sh) first.
 
-### Install from the DMG
+## Features
+
+- **Notepad-style math**: variables (`rent = 1200`), `prev`, `sum` / `total` / `avg` per section, percentages (`20% of 50`, `5 as a % of 20`), and comments.
+- **Reuse results**: click a result to insert a live reference such as `line3`. It updates with its source and follows it when lines move.
+- **Totals by tag**: add `#an` to any line, then `#an total` adds up those lines.
+- **Units and currencies**: `3 GB to MB`, `0 °C to K`, `100 USD to EUR`, with exchange rates cached for offline use.
+- **Cryptocurrency prices**: `0.5 BTC to VND`, `BTC to USD`, `1000000 VND to ETH` for about 50 coins.
+- **Stock prices**: `$FPT`, `100 $FPT`, `10 $AAPL to VND` for Vietnamese and US tickers.
+- **Dates and time zones**: `time in Tokyo`, `PST to ICT`, `today + 3 weeks`.
+- **Notes in your own language**: decimal commas, `x` for multiply, `K`/`M` scales, labels, and plain sentences never show errors. See [docs/vietnamese-notes.md](docs/vietnamese-notes.md).
+- **Light, dark, or system appearance** with five color themes, and a draggable divider between calculations and results.
+- **Menu bar quick notepad** and an optional global shortcut for the full window.
+- **Several notepads**, autosaved locally as JSON. No account, no analytics, no API keys.
+
+## Install from the DMG
 
 1. Download `Tally-<version>.dmg` from the [Releases](https://github.com/minhtu2501/tally/releases) page.
 2. Open the DMG and drag **Tally** onto **Applications**.
@@ -56,10 +65,49 @@ prev / 4
 5 as a % of 20
 3 GB to MB
 100 USD to EUR
+0.5 BTC to USD
 time in Tokyo
 ```
 
 The first section adds the meal and tip to get 96. `prev` uses the last successful result, so the split is 24. A blank line starts a new section for `sum`, `total`, and `avg`. These commands include assignments and expressions and skip earlier aggregate results. Variables and `prev` carry across sections. Headers, comment-only lines, and invalid expressions leave the result cell empty.
+
+## Reuse a result on another line
+
+<img src="docs/media/reuse-result.gif" width="680" alt="Animation: clicking the result 114 USD inserts line2 in the note, which becomes line2 + 10%. Clicking that result inserts line5, divided by 3. Changing 12 to 18 in the first line then updates all three results.">
+
+<sub>The pointer is drawn into this animation.</sub>
+
+Click a result to insert a reference to its line at the insertion point, replacing any selection. `line3` is the result of the third line, with its full precision, unit, and currency:
+
+```text
+45 usd
+line1 + 10%
+line2 / 4
+line3 to VND
+```
+
+- When the source changes, every line that uses it updates, including chains. You can also type `line3` yourself. If you assign a variable with that name anywhere in the note, the variable wins, and Tally writes new references to that line as `line03`.
+- References follow their lines. Adding or removing lines above a source renumbers them in the same edit, so one **⌘Z** undoes both. Pasted text keeps the numbers it was copied with.
+- If you delete the source line, the reference becomes `line0` and shows no result. Undo brings the link back.
+- References only point up. Clicking a result below the insertion point explains this. Clicking the result of the line you are on starts a new line below with the reference.
+- Hover over a reference to see its value, or why it has none.
+- **⌘-click** a result to copy its formatted value, or Control-click it for **Copy Result** and **Insert Reference**.
+
+## Split costs with tags
+
+<img src="docs/media/group-trip.gif" width="680" alt="Animation: typing a Vietnamese note about a trip to Đà Lạt. Bus, room, dinner, and coffee are tagged #an or #lan, and the lines #an total and #lan total show 1.160.000 and 1.035.000.">
+
+```text
+Ăn tối 300K #an
+Taxi 120K #minh
+Cafe: 80K #an
+#an total          // 380.000
+each = #an total / 2
+```
+
+A tag is `#` and a letter, then letters, digits, `_`, or `-`. Put one or more after a line's content; each counts the whole line and none changes the line's own result. Case doesn't matter, but accents do: `#an` and `#ăn` are different tags. A tagged line can have plain words before one amount, with no colon. When it isn't clear which number is the amount, as in `Phòng 2 300K #an`, the line stays empty.
+
+`#an total`, `#an sum`, and `#an avg`, or `total #an` and so on, use every tagged line above them in the whole note, not just the section. They skip other totals and lines without a result, and a plain `total` doesn't count them again. Lines that start with `#` are still headings (`# Dinner`, `#Dinner`) unless they calculate a tag total.
 
 ## Write notes in your own language
 
@@ -76,7 +124,54 @@ Mình gửi bạn chi tiết bảng tổng hợp nhé:
 
 Sentences, headings, and labelled lines that don't calculate, such as `Tạm ứng: 150tr`, show no result and no error. Dong amounts show with `₫` (`1.020.000 ₫`); type `vnd`, `VND`, or `₫` (`50.000₫`, `₫50.000`). Other currencies show their ISO code. `K`, `k`, and `M` after a number mean thousand and million, glued or spaced (`640K`, `640 K`, `2 M`); write Kelvin as `300 kelvin`, `300 °K`, or convert `to K`. A line with an `=` that isn't a `name = value` assignment, such as `3 + 4 = 7`, is note text: Tally doesn't check it and never marks it as an error. Long lines wrap in the editor, and each result stays beside the first line of its calculation. A thin scroll bar appears while you scroll and hides when idle, even if macOS always shows scroll bars.
 
+## Convert cryptocurrencies
+
+<img src="docs/media/coins-and-stocks.gif" width="680" alt="Animation: typing BTC to USD and $FPT shows the price of one coin and one share. Then 0.5 BTC to VND, 100 $FPT, and 10 $AAPL to VND each show an amount in dong, and total adds them up.">
+
+<sub>Sample prices</sub>
+
+```text
+0.5 BTC to VND
+BTC to USD                  // the price of one
+1000000 vnd to BTC
+savings = 0.25 BTC
+savings + 10%
+savings to VND
+```
+
+Coins work like currencies in arithmetic, percentages, variables, `total`, and conversions. Write the symbol in capitals, right after a number or beside `to` or `in`. Many symbols are ordinary words, so `0.5 btc` and `LINK in bio` are not coins. Your own variables win: after `SOL = 5`, `SOL` is your number. Currency codes and units win too.
+
+Tally knows these coins: AAVE, ADA, ALGO, APT, ARB, ATOM, AVAX, BCH, BGB, BNB, BTC, CRO, DAI, DOGE, DOT, ENA, ETC, ETH, FIL, HBAR, HYPE, ICP, INJ, KAS, LEO, LINK, LTC, NEAR, OKB, ONDO, OP, PAXG, PEPE, POL, QNT, RENDER, SHIB, SOL, STX, SUI, TAO, TON, TRX, UNI, USDC, USDT, WLD, XAUT, XLM, XMR, XRP, and ZEC.
+
+Coin amounts show up to eight decimals, whatever **Maximum Decimal Places** says, and more when a smaller amount would otherwise read as 0. An amount below one that was worked out from a coin price, such as `PEPE to USD`, keeps three significant digits.
+
+## Look up stock prices
+
+```text
+$FPT                        // the price of one share, in ₫
+100 $FPT
+10 $AAPL to VND
+capital = 100 $FPT + 200 $HPG
+$MBS                        // MB Securities, on HNX
+$VNM.VN                     // Vietnam
+$VNM.US                     // United States
+```
+
+Type `$` directly followed by a ticker in capitals. The result is money in the currency the stock trades in, so arithmetic, percentages, `total`, and conversions work as usual. `$100`, `$ 100`, and `$fpt` are not tickers. Write a share class as `$BRK-B` or `$BRK.B`.
+
+- **Markets.** Tally looks for a three-character ticker in Vietnam first and then in the US. It looks for other tickers in the US only. Add `.VN` or `.US` to choose: `$VNM` is Vinamilk, and `$VNM.US` is a US fund. A listing without a trade in the last 30 days counts as not listed. Tally remembers the market it found, so the answer doesn't switch later.
+- **HNX and UPCoM.** Tally has a built-in list of the stocks on these two exchanges, made on December 18, 2026. Their prices come from VNDirect. `$MBS` is MB Securities, and `$MBS.US` is a US fund. A listed ticker never falls back to a US stock, so the result stays blank without a trade in the last 30 days.
+- **S&P 500 exceptions.** These 34 tickers on that list are also in the S&P 500, so without a market they mean the US company: AIG, AME, AMP, APP, BAX, CAT, CLX, CMI, CMS, CNC, DLR, DOC, DRI, DVN, EME, GLW, GPC, HLT, MAS, MCO, MPC, MTB, NUE, PCG, PEG, RCL, SJM, STT, TFC, TRV, UPS, VMC, VST, and VTR. Add `.VN` for the Vietnamese one: `$CAT` is Caterpillar, and `$CAT.VN` is a Vietnamese company. `$FOX` is FPT Telecom, and `$FOX.US` is Fox Corporation.
+- **Check the match.** Rest the pointer on a result to see the company, exchange, price, currency, time of the price, and who supplied it. If a result is blank, resting the pointer there says why.
+
+HNX and UPCoM prices come from VNDirect, and all others, including HOSE, from Yahoo Finance. Both services are unofficial and can change or stop at any time. Prices may be delayed, and they are not investment advice. **Tally sends the tickers you type with `$` in the open note to the service that covers them.**
+
 ## Calculate from the menu bar
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/quick-notepad-dark.png">
+  <img src="docs/media/quick-notepad-light.png" width="600" alt="The quick notepad, a small panel with a lunch order, its total, and the total plus 10%. Buttons at the top switch notes and open the full window.">
+</picture>
 
 Click Tally’s circled **=** icon once in the macOS menu bar. The quick notepad opens beneath it with the editor focused, so you can type immediately. Press **Escape**, click outside the panel, or click the icon again to dismiss it.
 
@@ -93,18 +188,55 @@ The panel and full window share the selected notepad, autosave, and settings. Ea
 - Press **⌘1** through **⌘9** to open the first nine notepads in the dropdown's order, most recently edited first. The **Notepads** menu in the menu bar lists them with their shortcuts and checks the current one, and the dropdown shows each row's shortcut on hover. In the quick notepad these shortcuts switch notes in place; elsewhere they bring up the full window. They don't fire while **Settings** records a shortcut, and they don't affect typing.
 - Tally saves each edit and rename atomically to a JSON file in `~/Library/Application Support/Tally/Notes/`. It restores your last selection on launch. If a write fails, choose **Retry Save**. **Quit Tally** retries pending saves and keeps the app open if changes remain unsaved.
 - In **Settings → Shortcut → Show or Hide Full Window**, click **Record…** and press a letter, number, symbol, Space, or arrow with at least two of Control, Option, Shift, and Command. This global shortcut toggles the full window. Escape cancels recording. **Clear** disables the shortcut. Choose another combination if macOS reports a conflict.
-- Drag the divider between your calculations and their results to resize both sides, and double-click it to restore the default width. Tally remembers one width for the full window and another for the quick notepad, across all notes. Results too long for a narrow column are shortened, but clicking one still copies the full value.
+- Drag the divider between your calculations and their results to resize both sides, and double-click it to restore the default width. Tally remembers one width for the full window and another for the quick notepad, across all notes. Results too long for a narrow column are shortened, but **⌘-click** still copies the full value.
 - **Settings → General → Appearance** switches every Tally window between **System** (the default, which follows macOS as it changes), **Light**, and **Dark**. The change applies immediately and stays after you quit.
-- **Settings → General → Color Theme** offers **Default** (the macOS colors), **Ocean**, **Forest**, **Amber**, and **Violet**. Every theme has a light and a dark variant, so it works with any Appearance.
+- **Settings → General → Color Theme** offers **Default** (the macOS colors), **Ocean**, **Forest**, **Amber**, and **Violet**. Every theme has a light and a dark variant, so it works with any Appearance.<br>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/themes-dark.png">
+    <img src="docs/media/themes-light.png" width="820" alt="The same note in five windows, one for each color theme: Default, Ocean, Forest, Amber, and Violet.">
+  </picture>
 - **Settings** also controls the editor font and size, number format, maximum decimal places, and default currency. **Edit → Insert Default Currency** inserts the literal currency code (initially `USD`) at the caret or replaces the selection. Include spaces and a destination yourself, as in `100 USD to EUR`. Changing the default leaves existing calculations intact.
 
 ## Currency rates offline
 
-Tally loads a local snapshot before requesting the latest USD table from the public currency-api feed. It tries a refresh at startup and again when activated more than 12 hours after the last attempt. Click the rate status at the bottom of the window to inspect the date or choose **Refresh Rates**.
+Tally loads a local snapshot before requesting the latest USD table from the public currency-api feed. It refreshes at startup. While it runs, it checks every hour, after the Mac wakes, and when activated, and downloads again when the table is not dated today (UTC) or is more than 12 hours old. If the first source still has an older day, Tally also asks the second and keeps the newer table. Click the rate status at the bottom of the window to inspect the date or choose **Refresh Rates**.
 
 A failed refresh leaves the last available table in use. Tally stores downloaded rates in `~/Library/Application Support/Tally/exchange-rates.json` and marks a table stale after more than two UTC calendar days. The status describes the table as a whole. Individual pairs missing from it can use rounded bundled rates dated **January 1, 2025**, even when the status shows a recent refresh.
 
+### Coin prices
+
+Coin prices come from two places. The daily currency-api table above includes most of the listed coins and is stored for offline use. While the open note uses a coin, Tally also asks [CoinGecko](https://www.coingecko.com) for fresher prices. The newer price wins for each coin. HYPE, TON, TAO, ENA, ONDO, WLD, BGB, and RENDER have prices from CoinGecko only.
+
+Tally checks for new coin prices when you edit or open a note, switch to Tally, or choose **Refresh Rates**. It sends at most one request every five minutes, only while Tally is in use, and waits longer after an error or when CoinGecko limits requests. Only the time of the next allowed request is stored, in `~/Library/Application Support/Tally/coin-requests.json`, so reopening Tally doesn't send extra requests.
+
+CoinGecko prices are kept in memory only, for at most 24 hours. Offline, and until the next request after you reopen Tally, coins use the daily table. The eight coins that only CoinGecko has stay blank then, and resting the pointer on the empty result says why.
+
+The status at the bottom of the window shows the time of the oldest coin price in the note and marks it stale after an hour. No coin prices are bundled with the app, so a coin without a known price leaves its result blank.
+
+### Stock prices
+
+Tally looks up the tickers in the open note about a second after you stop typing, and again when you edit or open a note, switch to Tally, or choose **Refresh Rates**. It asks for each ticker at most once every five minutes, only while Tally is in use. It checks an unknown ticker again after a day. After an error or a refusal by Yahoo or VNDirect, it stops asking that service for at least ten minutes and keeps using the other. Prices are stored in `~/Library/Application Support/Tally/stock-prices.json` for offline use. The status at the bottom of the window shows when the oldest one was fetched and from where, and marks it stale after an hour.
+
+### Bundled currency rates
+
 The bundled table covers USD, VND, EUR, GBP, JPY, CAD, and AUD. Both currencies must appear together in a single table. A pair missing from both tables leaves its result blank. The currency picker lists ISO codes beyond this offline set.
+
+## Data sources and privacy
+
+Your notes stay on this Mac. Tally asks these services for prices:
+
+| Address | When | What it receives |
+| --- | --- | --- |
+| `cdn.jsdelivr.net`, and `latest.currency-api.pages.dev` if that fails or is a day behind | At launch, then at most once an hour until today's table is out, and every 12 hours after that | A request for the whole USD table |
+| `api.coingecko.com` | While the open note uses a coin | The full list of coins above, whichever one you use |
+| `query1.finance.yahoo.com` | While the open note uses a HOSE or US ticker, or one Tally doesn't know, typed with `$` | Those tickers, one request each |
+| `api-finfo.vndirect.com.vn` | While the open note uses a ticker on the HNX and UPCoM list, typed with `$` | Those tickers, one request each |
+
+No request contains amounts, an identifier, or any note text other than those tickers. Tally sends no cookies and replaces the default User-Agent, which would name your macOS version, with a generic one. As with any request, the server sees your IP address.
+
+- **CoinGecko.** Coin prices are powered by [CoinGecko](https://www.coingecko.com). The CoinGecko API and its data are the property of CoinGecko, and its [API terms](https://www.coingecko.com/en/api_terms) apply to them.
+- **Yahoo Finance and VNDirect.** Stock prices come from unofficial services that neither company supports for this use.
+- **No warranty.** Prices and rates are provided as they are, without warranty of any kind. They can be wrong, late, or missing, and they are not investment advice. CoinGecko, Yahoo, and VNDirect don't endorse Tally, and none of them is liable for it or for anything you do with these prices.
 
 ## Building from source
 
@@ -121,7 +253,7 @@ xcodebuild -project Tally.xcodeproj -scheme Tally -destination "platform=macOS" 
 xcodebuild -project Tally.xcodeproj -scheme Tally -destination "platform=macOS" CODE_SIGNING_ALLOWED=NO test
 ```
 
-The `TallyEditorTests` bundle compiles the editor sources and `NoteLibrary` directly. It checks wrapping, result alignment, autosave, note deletion, and the ⌘1–⌘9 order without launching Tally or touching its data. Deletion tests move files to a temporary folder instead of the real Trash.
+The `TallyEditorTests` bundle compiles the editor sources, `NoteLibrary`, and `TallyWorkspace` directly. It checks wrapping, result alignment, references and undo across both windows, autosave, note deletion, and the ⌘1–⌘9 order without launching Tally or touching its data. Deletion tests move files to a temporary folder instead of the real Trash.
 
 To build a release DMG like the one on the Releases page (universal arm64 + x86_64, ad-hoc signed), run:
 
@@ -131,13 +263,16 @@ scripts/package-release.sh /path/to/output
 
 It builds with `xcodebuild` into a temporary folder, signs with `codesign -s -`, creates `Tally-<version>.dmg` with `hdiutil`, and prints its SHA-256. The version comes from `MARKETING_VERSION` in the Xcode project.
 
+To redraw the pictures in this README after changing the interface, run `scripts/render-readme-media.sh`. It draws the app's own views offscreen, with invented notes and either the bundled currency rates or fixed sample prices, into `docs/media/`.
+
 ## Architecture
 
 - `Tally/TallyApp.swift` launches `TallyScenes`, which provides the full window, Settings, and app commands. `TallyWorkspace` installs the menu bar item through `TallyQuickPanelController`, which anchors an AppKit `NSPanel` beneath the item and manages focus and dismissal.
 - The panel and full window use separate editor hosts backed by the same `NoteLibrary`. Both route edits through `TallyWorkspace` and share each note’s undo manager. `Tally/Settings/` stores preferences in UserDefaults, defines every theme palette in `ColorTheme.swift`, and registers the global shortcut for the full window.
 - `Tally/Editor/` embeds an AppKit `NSTextView` in SwiftUI. Edits start a 40 ms debounce. Evaluation runs off the main actor, checks cancellation between lines, and publishes the latest revision. Line-local UTF-16 spans map highlighting and results to document positions.
+- References are plain text in the note. When an edit adds or removes lines, `LineReferenceTracker` works out where each referenced line went, and `TallyEditorView` writes the new numbers before the edit reaches the note, or once an input method finishes composing. `DocumentDifference` lets undo and the other window replace only the numbers that changed.
 - `TallyEngine/Sources/Core/` defines the UI-free, Sendable contracts. `TallyParser` produces a typed syntax tree and tokens per line. `TallyEvaluator` tracks variables and aggregates for one document pass and returns a `LineResult` for every physical line, including trailing blanks. `TallyFormatter` converts typed values to localized text.
-- The evaluation context injects `TallyUnits`, a currency snapshot, `CalendarDateEvaluator`, a clock, and a zone provider. The evaluator samples the clock once per pass. `CurrencyRateService` handles networking and cache writes outside the evaluation path.
+- The evaluation context injects `TallyUnits`, a currency snapshot, `CalendarDateEvaluator`, a clock, and a zone provider. The evaluator samples the clock once per pass. `CurrencyRateService` and `CoinPriceService` handle networking and cache writes outside the evaluation path. `CoinCatalog` holds the reviewed coin list and each coin's fixed CoinGecko ID. `StockPriceService` does the same for stocks through the `StockQuoteSource` protocol, which `YahooFinance.swift` and `VNDirect.swift` implement. `VietnameseListings.swift` lists the HNX and UPCoM tickers that go to VNDirect.
 - SwiftPM discovers Swift files under `TallyEngine/Sources/` and `Tests/`. Xcode tracks the synchronized `Tally/` folder. Keep filenames unique within each target.
 
 ### Parser and evaluator examples

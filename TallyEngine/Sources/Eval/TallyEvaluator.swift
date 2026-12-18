@@ -9,23 +9,60 @@ public struct TallyEvaluator: Evaluator {
 
     public func evaluate(_ document: String, context: EvaluationContext) throws -> [LineResult] {
         try Task.checkCancellation()
-        var pass = EvaluationPass(context: context, now: context.clock.now)
         let lines = SourceLine.split(document)
-        var results: [LineResult] = []
-        results.reserveCapacity(lines.count)
-        for line in lines {
+        // Parse every line first: a name assigned anywhere in the note is a variable, not a reference.
+        var assignedNames: Set<String> = []
+        let parsedLines = try lines.map { line in
             try Task.checkCancellation()
             let parsed = parser.parse(line)
-            let kind = try pass.evaluate(parsed.kind, on: line)
-            if case .error = kind, parsed.fallsBackToText {
-                results.append(LineResult(line: line, kind: .comment))
-            } else {
-                results.append(LineResult(line: line, kind: kind, tokens: parsed.tokens))
+            if let name = parsed.assignedName { assignedNames.insert(name) }
+            return parsed
+        }
+        var pass = EvaluationPass(context: context, now: context.clock.now, assignedNames: assignedNames)
+        var usage = MarketUsage()
+        var results: [LineResult] = []
+        results.reserveCapacity(lines.count)
+        for (line, parsed) in zip(lines, parsedLines) {
+            try Task.checkCancellation()
+            let references = pass.references(of: parsed, on: line)
+            var kind = LineResult.Kind.comment
+            var emptyReason: String?
+            var isText = false
+            do {
+                kind = try pass.evaluate(parsed, on: line)
+                if case .error = kind, parsed.fallsBackToText {
+                    kind = .comment
+                    isText = true
+                }
+            } catch let empty as EmptyResult {
+                isText = parsed.isHeadingWithoutResult
+                if !isText { emptyReason = empty.reason }
             }
+            var succeeded = false
+            if case .value = kind { succeeded = true }
+            let isMarketDerived = usage.visit(parsed, succeeded: succeeded)
+            results.append(LineResult(
+                line: line, kind: kind, tokens: Self.marking(references, in: isText ? parsed.textTokens : parsed.tokens),
+                emptyReason: emptyReason, references: references, isMarketDerived: isMarketDerived,
+                stocks: usage.lineTickers.map(context.stocks.lookup)
+            ))
+            if case .value(let value) = kind { pass.lineValues.append(value) } else { pass.lineValues.append(nil) }
         }
         try Task.checkCancellation()
         return results
     }
+
+    private static func marking(_ references: [LineReference], in tokens: [Token]) -> [Token] {
+        guard !references.isEmpty else { return tokens }
+        let marked = references.map { Token(kind: .reference, range: $0.range) }
+        let others = tokens.filter { token in !references.contains { $0.range == token.range } }
+        return (others + marked).sorted { $0.range.location < $1.range.location }
+    }
+}
+
+/// Leaves a line empty instead of marking it as an error.
+private struct EmptyResult: Error {
+    let reason: String
 }
 
 private struct EvaluationPass {
@@ -35,19 +72,33 @@ private struct EvaluationPass {
 
     let context: EvaluationContext
     let now: Date
+    private let assignedNames: Set<String>
+    /// The value of every line so far, for references.
+    var lineValues: [Value?] = []
     private var variables: [String: Value] = [:]
     private var previous: Value?
     private var section = Section()
+    /// Tagged lines so far, by tag. Unlike `section`, these span the whole note.
+    private var tagged: [String: Section] = [:]
 
-    init(context: EvaluationContext, now: Date) {
+    init(context: EvaluationContext, now: Date, assignedNames: Set<String>) {
         self.context = context
         self.now = now
+        self.assignedNames = assignedNames
     }
 
-    mutating func evaluate(_ kind: ParsedLine.Kind, on line: SourceLine) throws -> LineResult.Kind {
+    func references(of parsed: ParsedLine, on line: SourceLine) -> [LineReference] {
+        guard !parsed.references.isEmpty else { return [] }
+        let text = line.text as NSString
+        return parsed.references.filter { reference in
+            !assignedNames.contains(text.substring(with: NSRange(location: reference.range.location, length: reference.range.length)))
+        }
+    }
+
+    mutating func evaluate(_ parsed: ParsedLine, on line: SourceLine) throws -> LineResult.Kind {
         let lineRange = SourceRange(location: 0, length: line.text.utf16.count)
         do {
-            switch kind {
+            switch parsed.kind {
             case .blank:
                 section = Section()
                 return .blank
@@ -59,20 +110,22 @@ private struct EvaluationPass {
                 return .error(diagnostic)
             case .expression(let expression):
                 let value = try evaluate(expression)
-                try record(value)
+                try record(value, from: parsed)
                 return .value(value)
             case .assignment(let name, let expression):
                 let value = try evaluate(expression)
-                try record(value)
+                try record(value, from: parsed)
                 variables[name] = value
                 return .value(value)
             case .aggregate(let aggregation):
-                let value = try aggregate(aggregation)
+                let value = try aggregate(aggregation, of: section)
                 previous = value
                 return .value(value)
             }
         } catch is CancellationError {
             throw CancellationError()
+        } catch let empty as EmptyResult {
+            throw empty
         } catch {
             return .error(diagnostic(for: error, range: lineRange))
         }
@@ -84,6 +137,8 @@ private struct EvaluationPass {
             return try checked(resolve(expression))
         } catch is CancellationError {
             throw CancellationError()
+        } catch let empty as EmptyResult {
+            throw empty
         } catch {
             throw diagnostic(for: error, range: expression.range)
         }
@@ -98,7 +153,13 @@ private struct EvaluationPass {
             case .million: return .number(DecimalArithmetic.multiply(amount, 1_000_000))
             }
         case .variable(let name):
-            guard let value = variables[name] else { throw Diagnostic(message: "Unknown variable \(name)") }
+            if let value = variables[name] { return value }
+            guard !assignedNames.contains(name), let target = LineReference.target(of: name) else {
+                throw Diagnostic(message: "Unknown variable \(name)")
+            }
+            guard target > 0, target <= lineValues.count, let value = lineValues[target - 1] else {
+                throw EmptyResult(reason: LineReference(target: target, range: expression.range).emptyReason(on: lineValues.count + 1))
+            }
             return value
         case .previous:
             guard let previous else { throw Diagnostic(message: "No previous value") }
@@ -133,10 +194,19 @@ private struct EvaluationPass {
             return .quantity(amount, unit: unit)
         case .money(let operand, let code):
             return try .money(number(evaluate(operand)), currencyCode: currencyCode(code))
+        case .stock(let ticker):
+            guard let quote = context.stocks.lookup(ticker).quote else { throw Diagnostic(message: "No price for \(ticker)") }
+            return .money(quote.price, currencyCode: quote.currencyCode)
         case .date(let expression):
             return try .date(context.dates.resolve(expression, now: now, timeZones: context.timeZones))
         case .conversion(let operand, let target):
+            if let coin = CoinCatalog.bareCoin(operand, convertedTo: target), variables[coin] == nil {
+                return try convert(.money(1, currencyCode: coin), to: target)
+            }
             return try convert(evaluate(operand), to: target)
+        case .tagTotal(let aggregation, let tag):
+            guard let lines = tagged[tag] else { throw EmptyResult(reason: "No lines above are tagged #\(tag).") }
+            return try aggregate(aggregation, of: lines)
         }
     }
 
@@ -256,6 +326,10 @@ private struct EvaluationPass {
             if source == destination { return value }
             guard let rate = context.exchangeRates.rate(from: source, to: destination),
                   !rate.multiplier.isNaN, rate.multiplier > 0 else {
+                for coin in [source, destination].compactMap(CoinCatalog.coin(for:))
+                where context.exchangeRates.rate(from: coin.symbol, to: "USD") == nil {
+                    throw EmptyResult(reason: coin.missingPriceReason)
+                }
                 throw Diagnostic(message: "No exchange rate from \(source) to \(destination)")
             }
             return .money(DecimalArithmetic.multiply(amount, rate.multiplier), currencyCode: destination)
@@ -271,6 +345,13 @@ private struct EvaluationPass {
     }
 
     private func currencyCode(_ code: String) throws -> String {
+        if CoinCatalog.isCoin(code) {
+            // The user's own variable hides the coin, unless it holds an amount of that coin.
+            if let variable = variables[code] {
+                guard case .money(_, code) = variable else { throw Diagnostic(message: "\(code) is a variable") }
+            }
+            return code
+        }
         let normalized = code.uppercased()
         guard Self.currencyCodes.contains(normalized) else {
             throw Diagnostic(message: "Unknown currency \(code)")
@@ -328,27 +409,35 @@ private struct EvaluationPass {
         var failure: String?
     }
 
-    private mutating func record(_ value: Value) throws {
-        // Aggregate results never enter the running total, even though they can update prev.
-        if section.failure == nil {
-            do {
-                if let sum = section.sum {
-                    section.sum = try checked(combine(.add, sum, value))
-                } else {
-                    section.sum = try scale(value) { $0 }
-                }
-                section.count += 1
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                section.failure = "Cannot aggregate this section: \(diagnostic(for: error, range: .init(location: 0, length: 0)).message)"
-            }
+    private mutating func record(_ value: Value, from line: ParsedLine) throws {
+        // Aggregate results never enter a running total, even though they can update prev.
+        if !line.usesTagTotal {
+            section = try adding(value, to: section)
+            for tag in line.tags { tagged[tag] = try adding(value, to: tagged[tag] ?? Section()) }
         }
         previous = value
     }
 
-    private func aggregate(_ aggregation: Aggregation) throws -> Value {
-        if let failure = section.failure { throw Diagnostic(message: failure) }
+    private func adding(_ value: Value, to section: Section) throws -> Section {
+        guard section.failure == nil else { return section }
+        var section = section
+        do {
+            if let sum = section.sum {
+                section.sum = try checked(combine(.add, sum, value))
+            } else {
+                section.sum = try scale(value) { $0 }
+            }
+            section.count += 1
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            section.failure = diagnostic(for: error, range: .init(location: 0, length: 0)).message
+        }
+        return section
+    }
+
+    private func aggregate(_ aggregation: Aggregation, of section: Section) throws -> Value {
+        if let failure = section.failure { throw Diagnostic(message: "Cannot aggregate this section: \(failure)") }
         guard let sum = section.sum else { throw Diagnostic(message: "No values in this section") }
         if aggregation == .average {
             return try checked(scale(sum) { DecimalArithmetic.divide($0, Decimal(section.count)) })
