@@ -156,6 +156,7 @@ private struct QuickNotepadView: View {
                         .lineLimit(1)
                 }
                 .menuStyle(.borderlessButton)
+                .themedMenuLabel(workspace.preferences.colorTheme)
                 .frame(maxWidth: 275, alignment: .leading)
                 .fixedSize()
                 .accessibilityLabel("Choose Notepad")
@@ -175,6 +176,7 @@ private struct QuickNotepadView: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .menuStyle(.borderlessButton)
+                .themedMenuLabel(workspace.preferences.colorTheme)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .accessibilityLabel("More Actions")
@@ -185,7 +187,7 @@ private struct QuickNotepadView: View {
             if let note = workspace.library.selected, let services = workspace.services {
                 NoteEditor(
                     host: workspace.editorHost(for: note, services: services, surface: .quick),
-                    content: workspace.makeEditor(for: note, services: services),
+                    content: workspace.makeEditor(for: note, services: services, surface: .quick),
                     text: note.text, isSelected: true
                 )
                 .id(note.id)
@@ -211,11 +213,12 @@ private struct QuickNotepadView: View {
                 }
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.dimmed)
             .padding(.horizontal, 14)
             .frame(height: 34)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .themed(workspace.preferences.colorTheme)
+        .background(Color(nsColor: workspace.preferences.colorTheme.palette.windowBackground))
         .clipShape(.rect(cornerRadius: 13))
         .overlay {
             RoundedRectangle(cornerRadius: 13).strokeBorder(.quaternary)

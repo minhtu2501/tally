@@ -30,6 +30,7 @@ final class TallyWorkspace {
     @ObservationIgnored private lazy var quickPanel = TallyQuickPanelController(workspace: self)
     @ObservationIgnored var isRecordingShortcut = false
     @ObservationIgnored private var localeObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var launchObserver: (any NSObjectProtocol)?
     @ObservationIgnored private lazy var hotKey = GlobalHotKey { [weak self] in
         if let self, !self.isRecordingShortcut { self.toggleWindow() }
     }
@@ -39,6 +40,18 @@ final class TallyWorkspace {
         deletion = NoteDeletionFlow(library: library)
         preferences = TallyPreferences(defaults: defaults)
         currencyRates = CurrencyRateService(cacheURL: root.appending(path: "exchange-rates.json"))
+        // NSApp doesn't exist yet when SwiftUI creates the workspace. Apply the stored appearance
+        // before the first window appears so a launch never flashes the wrong one.
+        launchObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willFinishLaunchingNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyAppearance() }
+        }
+    }
+
+    /// Windows, panels, popovers and alerts all inherit the application's appearance.
+    func applyAppearance() {
+        NSApp.appearance = preferences.appearance.nsAppearance
     }
 
     func start(openWorkspace: @escaping () -> Void, openSettings: @escaping () -> Void) {
@@ -174,14 +187,28 @@ final class TallyWorkspace {
         }
     }
 
-    func makeEditor(for note: TallyNote, services: TallyEditor.Services) -> TallyEditor {
+    func makeEditor(for note: TallyNote, services: TallyEditor.Services, surface: Surface) -> TallyEditor {
         let document = Binding(get: { note.text }, set: { [weak self] in self?.edit(note, text: $0) })
-        return TallyEditor(document: document, services: services, font: preferences.font)
+        let width = surface == .quick ? preferences.quickResultsWidth : preferences.resultsWidth
+        return TallyEditor(
+            document: document, services: services, font: preferences.font, theme: preferences.colorTheme,
+            resultsWidth: width.map { CGFloat($0) },
+            onResultsResize: { [weak self] in self?.resizeResults(on: surface, to: $0, finished: $1) }
+        )
+    }
+
+    private func resizeResults(on surface: Surface, to width: CGFloat?, finished: Bool) {
+        // The dragged editor resizes itself; the others pick up the stored width when the drag ends.
+        guard finished else { return }
+        switch surface {
+        case .workspace: preferences.resultsWidth = width.map { Double($0) }
+        case .quick: preferences.quickResultsWidth = width.map { Double($0) }
+        }
     }
 
     func editorHost(for note: TallyNote, services: TallyEditor.Services, surface: Surface) -> TallyEditorHost {
         if let host = editors[surface]?[note.id] { return host }
-        let host = TallyEditorHost(rootView: makeEditor(for: note, services: services))
+        let host = TallyEditorHost(rootView: makeEditor(for: note, services: services, surface: surface))
         host.useUndoManager(note.undoManager)
         editors[surface, default: [:]][note.id] = host
         return host

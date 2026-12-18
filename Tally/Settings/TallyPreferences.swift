@@ -50,6 +50,32 @@ final class TallyPreferences {
         }
     }
 
+    enum Appearance: String, CaseIterable, Identifiable {
+        case system, light, dark
+
+        var id: Self { self }
+        var title: String {
+            switch self {
+            case .system: "System"
+            case .light: "Light"
+            case .dark: "Dark"
+            }
+        }
+
+        /// The app-wide override; nil follows macOS, including later changes.
+        var nsAppearance: NSAppearance? {
+            switch self {
+            case .system: nil
+            case .light: NSAppearance(named: .aqua)
+            case .dark: NSAppearance(named: .darkAqua)
+            }
+        }
+    }
+
+    private static func storedWidth(_ key: String, in defaults: UserDefaults) -> Double? {
+        (defaults.object(forKey: key) as? Double).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+    }
+
     static let fontSizes = 11...32
     static let precisions = 0...12
     static let currencies = Locale.Currency.isoCurrencies.map(\.identifier).sorted()
@@ -59,6 +85,12 @@ final class TallyPreferences {
     private var storedPrecision: Int
     private var storedCurrency: String
 
+    var appearance: Appearance {
+        didSet { defaults.set(appearance.rawValue, forKey: "appearance") }
+    }
+    var colorTheme: ColorTheme {
+        didSet { defaults.set(colorTheme.rawValue, forKey: "colorTheme") }
+    }
     var fontFamily: EditorFont {
         didSet { defaults.set(fontFamily.rawValue, forKey: "editorFont") }
     }
@@ -87,6 +119,14 @@ final class TallyPreferences {
             defaults.set(newValue, forKey: "defaultCurrency")
         }
     }
+    /// Results column widths the user dragged to; nil is the default. The quick panel is much narrower
+    /// than the full window, so it remembers its own.
+    var resultsWidth: Double? {
+        didSet { defaults.set(resultsWidth, forKey: "resultsWidth") }
+    }
+    var quickResultsWidth: Double? {
+        didSet { defaults.set(quickResultsWidth, forKey: "quickResultsWidth") }
+    }
     var hotKey: GlobalShortcut? {
         didSet { defaults.set(hotKey.flatMap { try? JSONEncoder().encode($0) }, forKey: "windowHotKey") }
     }
@@ -95,6 +135,8 @@ final class TallyPreferences {
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
+        appearance = defaults.string(forKey: "appearance").flatMap(Appearance.init(rawValue:)) ?? .system
+        colorTheme = defaults.string(forKey: "colorTheme").flatMap(ColorTheme.init(rawValue:)) ?? .standard
         fontFamily = defaults.string(forKey: "editorFont").flatMap(EditorFont.init(rawValue:)) ?? .mono
         let size = defaults.object(forKey: "editorFontSize") as? Int ?? 15
         storedFontSize = Self.fontSizes.contains(size) ? size : 15
@@ -103,6 +145,8 @@ final class TallyPreferences {
         storedPrecision = Self.precisions.contains(precision) ? precision : 6
         let code = defaults.string(forKey: "defaultCurrency") ?? "USD"
         storedCurrency = Self.currencies.contains(code) ? code : "USD"
+        resultsWidth = Self.storedWidth("resultsWidth", in: defaults)
+        quickResultsWidth = Self.storedWidth("quickResultsWidth", in: defaults)
         hotKey = defaults.data(forKey: "windowHotKey").flatMap { try? JSONDecoder().decode(GlobalShortcut.self, from: $0) }
     }
 }

@@ -38,6 +38,7 @@ struct NotesMenuModel: Equatable {
 /// Toolbar button that opens the notes list as a dropdown beneath it.
 struct NotesMenuButton: View {
     let library: NoteLibrary
+    var theme = ColorTheme.standard
     let rename: (TallyNote) -> Void
     var delete: (UUID) -> Void = { _ in }
 
@@ -56,7 +57,7 @@ struct NotesMenuButton: View {
                     .fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.dimmed)
             }
             .padding(.horizontal, 4)
         }
@@ -64,7 +65,7 @@ struct NotesMenuButton: View {
         .accessibilityLabel("Notepads")
         .accessibilityValue(library.selected?.title ?? "")
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            NotesMenuList(library: library) { action in
+            NotesMenuList(library: library, theme: theme) { action in
                 isOpen = false
                 // Present the rename or delete alert after the popover has closed.
                 switch action {
@@ -81,6 +82,7 @@ private struct NotesMenuList: View {
     enum Action { case switched, created, rename(TallyNote), delete(UUID) }
 
     let library: NoteLibrary
+    let theme: ColorTheme
     let finish: (Action) -> Void
 
     @State private var query = ""
@@ -103,7 +105,7 @@ private struct NotesMenuList: View {
             }
             if model.entries.isEmpty {
                 Text("No Matching Notepads")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.dimmed)
                     .frame(maxWidth: .infinity, minHeight: 44)
             } else {
                 ScrollView {
@@ -111,6 +113,7 @@ private struct NotesMenuList: View {
                         ForEach(model.entries) { entry in row(entry) }
                     }
                     .padding(5)
+                    .background(ThinScrollersAttachment())
                 }
                 .frame(height: min(CGFloat(model.entries.count) * Self.rowHeight + 10, 320))
             }
@@ -128,11 +131,13 @@ private struct NotesMenuList: View {
             .padding(5)
         }
         .frame(width: 290)
+        .themed(theme)
+        .themedBackground(theme)
     }
 
     private func row(_ entry: NotesMenuModel.Entry) -> some View {
         let highlighted = hovered == entry.id
-        let secondary = highlighted ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary)
+        let secondary = highlighted ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.dimmed)
         return HStack(spacing: 0) {
             Button { choose(entry.id) } label: {
                 HStack(spacing: 6) {
@@ -175,7 +180,7 @@ private struct NotesMenuList: View {
         .frame(height: Self.rowHeight)
         .background {
             RoundedRectangle(cornerRadius: 5)
-                .fill(highlighted ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear))
+                .fill(highlighted ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear))
         }
         .onHover { hovered = $0 ? entry.id : (hovered == entry.id ? nil : hovered) }
         .contextMenu {
@@ -220,7 +225,7 @@ private struct MenuActionRow: View {
                 Spacer(minLength: 8)
                 if let shortcut {
                     Text(shortcut)
-                        .foregroundStyle(hovered ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(hovered ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.dimmed))
                 }
             }
             .foregroundStyle(hovered ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
@@ -228,7 +233,7 @@ private struct MenuActionRow: View {
             .frame(height: 26)
             .background {
                 RoundedRectangle(cornerRadius: 5)
-                    .fill(hovered ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear))
+                    .fill(hovered ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear))
             }
             .contentShape(.rect)
         }

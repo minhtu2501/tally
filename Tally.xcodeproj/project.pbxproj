@@ -14,6 +14,11 @@
 		200000000000000000000006 /* NoteLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000016 /* NoteLibrary.swift */; };
 		200000000000000000000018 /* NotesMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000019 /* NotesMenu.swift */; };
 		20000000000000000000001A /* LegacyDefaultsMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000001B /* LegacyDefaultsMigration.swift */; };
+		20000000000000000000001C /* TallyPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000001D /* TallyPreferences.swift */; };
+		20000000000000000000001E /* GlobalHotKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000001F /* GlobalHotKey.swift */; };
+		200000000000000000000020 /* ThinScrollers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000021 /* ThinScrollers.swift */; };
+		200000000000000000000022 /* ResultsColumn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000023 /* ResultsColumn.swift */; };
+		200000000000000000000024 /* ColorTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000025 /* ColorTheme.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -25,6 +30,11 @@
 		200000000000000000000016 /* NoteLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/App/NoteLibrary.swift; sourceTree = SOURCE_ROOT; };
 		200000000000000000000019 /* NotesMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/App/NotesMenu.swift; sourceTree = SOURCE_ROOT; };
 		20000000000000000000001B /* LegacyDefaultsMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/Settings/LegacyDefaultsMigration.swift; sourceTree = SOURCE_ROOT; };
+		20000000000000000000001D /* TallyPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/Settings/TallyPreferences.swift; sourceTree = SOURCE_ROOT; };
+		20000000000000000000001F /* GlobalHotKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/Settings/GlobalHotKey.swift; sourceTree = SOURCE_ROOT; };
+		200000000000000000000021 /* ThinScrollers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/Editor/ThinScrollers.swift; sourceTree = SOURCE_ROOT; };
+		200000000000000000000023 /* ResultsColumn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/Editor/ResultsColumn.swift; sourceTree = SOURCE_ROOT; };
+		200000000000000000000025 /* ColorTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tally/Settings/ColorTheme.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -69,7 +79,7 @@
 		};
 		200000000000000000000017 /* Editor test sources */ = {
 			isa = PBXGroup;
-			children = (200000000000000000000013 /* EditorPresentation.swift */, 200000000000000000000014 /* TallyEditorView.swift */, 200000000000000000000015 /* TallyEditor.swift */, 200000000000000000000016 /* NoteLibrary.swift */, 200000000000000000000019 /* NotesMenu.swift */, 20000000000000000000001B /* LegacyDefaultsMigration.swift */,);
+			children = (200000000000000000000013 /* EditorPresentation.swift */, 200000000000000000000014 /* TallyEditorView.swift */, 200000000000000000000015 /* TallyEditor.swift */, 200000000000000000000016 /* NoteLibrary.swift */, 200000000000000000000019 /* NotesMenu.swift */, 20000000000000000000001B /* LegacyDefaultsMigration.swift */, 20000000000000000000001D /* TallyPreferences.swift */, 20000000000000000000001F /* GlobalHotKey.swift */, 200000000000000000000021 /* ThinScrollers.swift */, 200000000000000000000023 /* ResultsColumn.swift */, 200000000000000000000025 /* ColorTheme.swift */,);
 			name = "Editor test sources";
 			sourceTree = "<group>";
 		};
@@ -154,7 +164,7 @@
 		20000000000000000000000A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (200000000000000000000003 /* EditorPresentation.swift in Sources */, 200000000000000000000004 /* TallyEditorView.swift in Sources */, 200000000000000000000005 /* TallyEditor.swift in Sources */, 200000000000000000000006 /* NoteLibrary.swift in Sources */, 200000000000000000000018 /* NotesMenu.swift in Sources */, 20000000000000000000001A /* LegacyDefaultsMigration.swift in Sources */,);
+			files = (200000000000000000000003 /* EditorPresentation.swift in Sources */, 200000000000000000000004 /* TallyEditorView.swift in Sources */, 200000000000000000000005 /* TallyEditor.swift in Sources */, 200000000000000000000006 /* NoteLibrary.swift in Sources */, 200000000000000000000018 /* NotesMenu.swift in Sources */, 20000000000000000000001A /* LegacyDefaultsMigration.swift in Sources */, 20000000000000000000001C /* TallyPreferences.swift in Sources */, 20000000000000000000001E /* GlobalHotKey.swift in Sources */, 200000000000000000000020 /* ThinScrollers.swift in Sources */, 200000000000000000000022 /* ResultsColumn.swift in Sources */, 200000000000000000000024 /* ColorTheme.swift in Sources */,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
@@ -186,9 +196,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "-";
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.1.0;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 minhtu2501. MIT License.";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.minhtu2501.tally;
@@ -200,9 +210,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "-";
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.1.0;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 minhtu2501. MIT License.";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.minhtu2501.tally;

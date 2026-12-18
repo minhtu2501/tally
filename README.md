@@ -1,6 +1,6 @@
 # Tally
 
-Tally is a native macOS calculation notepad. Type one calculation per line in **Calculations**. The **Results** column updates as you edit. Click a result to copy its formatted value.
+Tally is a native macOS calculation notepad. Type one calculation per line on the left. The results on the right update as you edit. Click a result to copy its formatted value.
 
 <!-- Screenshot placeholder: add docs/screenshot.png (taken with a fictional note, no personal data) and show it here with ![Tally](docs/screenshot.png). -->
 
@@ -10,6 +10,7 @@ Tally is a native macOS calculation notepad. Type one calculation per line in **
 - **Units and currencies**: `3 GB to MB`, `0 °C to K`, `100 USD to EUR`, with exchange rates cached for offline use.
 - **Dates and time zones**: `time in Tokyo`, `PST to ICT`, `today + 3 weeks`.
 - **Notes in your own language**: decimal commas, `x` for multiply, `K`/`M` scales, labels, and plain sentences never show errors. See [docs/vietnamese-notes.md](docs/vietnamese-notes.md).
+- **Light, dark, or system appearance** with five color themes, and a draggable divider between calculations and results.
 - **Menu bar quick notepad** and an optional global shortcut for the full window.
 - **Several notepads**, autosaved locally as JSON. No account, no analytics, no API keys.
 
@@ -63,7 +64,7 @@ Tạm ứng: 2500000                     // text before the first ":" is a label
 Mình gửi bạn chi tiết bảng tổng hợp nhé:
 ```
 
-Sentences, headings, and labelled lines that don't calculate, such as `Tạm ứng: 150tr`, show no result and no error. Dong amounts show with `₫` (`1.020.000 ₫`); type `vnd`, `VND`, or `₫` (`50.000₫`, `₫50.000`). Other currencies show their ISO code. `K`, `k`, and `M` after a number mean thousand and million, glued or spaced (`640K`, `640 K`, `2 M`); write Kelvin as `300 kelvin`, `300 °K`, or convert `to K`. A line with an `=` that isn't a `name = value` assignment, such as `3 + 4 = 7`, is note text: Tally doesn't check it and never marks it as an error. Long lines wrap in the editor, and each result stays beside the first line of its calculation.
+Sentences, headings, and labelled lines that don't calculate, such as `Tạm ứng: 150tr`, show no result and no error. Dong amounts show with `₫` (`1.020.000 ₫`); type `vnd`, `VND`, or `₫` (`50.000₫`, `₫50.000`). Other currencies show their ISO code. `K`, `k`, and `M` after a number mean thousand and million, glued or spaced (`640K`, `640 K`, `2 M`); write Kelvin as `300 kelvin`, `300 °K`, or convert `to K`. A line with an `=` that isn't a `name = value` assignment, such as `3 + 4 = 7`, is note text: Tally doesn't check it and never marks it as an error. Long lines wrap in the editor, and each result stays beside the first line of its calculation. A thin scroll bar appears while you scroll and hides when idle, even if macOS always shows scroll bars.
 
 ## Calculate from the menu bar
 
@@ -82,6 +83,9 @@ The panel and full window share the selected notepad, autosave, and settings. Ea
 - Press **⌘1** through **⌘9** to open the first nine notepads in the dropdown's order, most recently edited first. The **Notepads** menu in the menu bar lists them with their shortcuts and checks the current one, and the dropdown shows each row's shortcut on hover. In the quick notepad these shortcuts switch notes in place; elsewhere they bring up the full window. They don't fire while **Settings** records a shortcut, and they don't affect typing.
 - Tally saves each edit and rename atomically to a JSON file in `~/Library/Application Support/Tally/Notes/`. It restores your last selection on launch. If a write fails, choose **Retry Save**. **Quit Tally** retries pending saves and keeps the app open if changes remain unsaved.
 - In **Settings → Shortcut → Show or Hide Full Window**, click **Record…** and press a letter, number, symbol, Space, or arrow with at least two of Control, Option, Shift, and Command. This global shortcut toggles the full window. Escape cancels recording. **Clear** disables the shortcut. Choose another combination if macOS reports a conflict.
+- Drag the divider between your calculations and their results to resize both sides, and double-click it to restore the default width. Tally remembers one width for the full window and another for the quick notepad, across all notes. Results too long for a narrow column are shortened, but clicking one still copies the full value.
+- **Settings → General → Appearance** switches every Tally window between **System** (the default, which follows macOS as it changes), **Light**, and **Dark**. The change applies immediately and stays after you quit.
+- **Settings → General → Color Theme** offers **Default** (the macOS colors), **Ocean**, **Forest**, **Amber**, and **Violet**. Every theme has a light and a dark variant, so it works with any Appearance.
 - **Settings** also controls the editor font and size, number format, maximum decimal places, and default currency. **Edit → Insert Default Currency** inserts the literal currency code (initially `USD`) at the caret or replaces the selection. Include spaces and a destination yourself, as in `100 USD to EUR`. Changing the default leaves existing calculations intact.
 
 ## Currency rates offline
@@ -120,7 +124,7 @@ It builds with `xcodebuild` into a temporary folder, signs with `codesign -s -`,
 ## Architecture
 
 - `Tally/TallyApp.swift` launches `TallyScenes`, which provides the full window, Settings, and app commands. `TallyWorkspace` installs the menu bar item through `TallyQuickPanelController`, which anchors an AppKit `NSPanel` beneath the item and manages focus and dismissal.
-- The panel and full window use separate editor hosts backed by the same `NoteLibrary`. Both route edits through `TallyWorkspace` and share each note’s undo manager. `Tally/Settings/` stores preferences in UserDefaults and registers the global shortcut for the full window.
+- The panel and full window use separate editor hosts backed by the same `NoteLibrary`. Both route edits through `TallyWorkspace` and share each note’s undo manager. `Tally/Settings/` stores preferences in UserDefaults, defines every theme palette in `ColorTheme.swift`, and registers the global shortcut for the full window.
 - `Tally/Editor/` embeds an AppKit `NSTextView` in SwiftUI. Edits start a 40 ms debounce. Evaluation runs off the main actor, checks cancellation between lines, and publishes the latest revision. Line-local UTF-16 spans map highlighting and results to document positions.
 - `TallyEngine/Sources/Core/` defines the UI-free, Sendable contracts. `TallyParser` produces a typed syntax tree and tokens per line. `TallyEvaluator` tracks variables and aggregates for one document pass and returns a `LineResult` for every physical line, including trailing blanks. `TallyFormatter` converts typed values to localized text.
 - The evaluation context injects `TallyUnits`, a currency snapshot, `CalendarDateEvaluator`, a clock, and a zone provider. The evaluator samples the clock once per pass. `CurrencyRateService` handles networking and cache writes outside the evaluation path.

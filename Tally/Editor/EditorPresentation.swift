@@ -11,15 +11,14 @@ struct EditorPresentation: Equatable, Sendable {
         let range: NSRange
         let kind: Token.Kind
 
-        var color: NSColor {
+        func color(in palette: ThemePalette) -> NSColor {
             switch kind {
-            case .number, .date: .systemBlue
-            case .operator, .delimiter: .secondaryLabelColor
-            case .keyword: .systemPurple
-            case .unit, .currency, .timeZone: .systemTeal
-            case .comment: .secondaryLabelColor
-            case .header, .identifier: .labelColor
-            case .invalid: .systemRed
+            case .number, .date: palette.number
+            case .operator, .delimiter, .comment: palette.dimmed
+            case .keyword: palette.keyword
+            case .unit, .currency, .timeZone: palette.unit
+            case .header, .identifier: palette.emphasis
+            case .invalid: palette.error
             }
         }
     }

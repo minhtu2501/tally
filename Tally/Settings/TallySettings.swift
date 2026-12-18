@@ -13,15 +13,33 @@ struct TallySettings: View {
         @Bindable var preferences = workspace.preferences
 
         Form {
+            Section("General") {
+                Picker("Appearance", selection: $preferences.appearance) {
+                    ForEach(TallyPreferences.Appearance.allCases) { appearance in
+                        Text(appearance.title).tag(appearance)
+                    }
+                }
+                // The window fits its content, but rounding can leave half a point to scroll, which
+                // would show a permanent full-height scroll bar.
+                .background(ThinScrollersAttachment())
+                Picker("Color Theme", selection: $preferences.colorTheme) {
+                    ForEach(ColorTheme.allCases) { theme in
+                        Label { Text(theme.title) } icon: { Image(nsImage: theme.swatch) }
+                            .labelStyle(.titleAndIcon)
+                            .tag(theme)
+                    }
+                }
+            }
             Section("Editor") {
                 Picker("Font", selection: $preferences.fontFamily) {
                     ForEach(TallyPreferences.EditorFont.allCases) { font in
                         Text(font.title).tag(font)
                     }
                 }
-                Stepper(value: $preferences.fontSize, in: TallyPreferences.fontSizes) {
-                    LabeledContent("Font Size", value: "\(preferences.fontSize) pt")
-                }
+                StepperRow(
+                    title: "Font Size", value: $preferences.fontSize, range: TallyPreferences.fontSizes,
+                    valueText: "\(preferences.fontSize) pt"
+                )
             }
             Section("Results") {
                 Picker("Number Format", selection: $preferences.numberStyle) {
@@ -29,9 +47,10 @@ struct TallySettings: View {
                         Text(style.title).tag(style)
                     }
                 }
-                Stepper(value: $preferences.precision, in: TallyPreferences.precisions) {
-                    LabeledContent("Maximum Decimal Places", value: "\(preferences.precision)")
-                }
+                StepperRow(
+                    title: "Maximum Decimal Places", value: $preferences.precision, range: TallyPreferences.precisions,
+                    valueText: "\(preferences.precision)"
+                )
                 Picker("Default Currency", selection: $preferences.currency) {
                     ForEach(TallyPreferences.currencies, id: \.self) { code in
                         Text(code).tag(code)
@@ -39,14 +58,14 @@ struct TallySettings: View {
                 }
                 Text("Edit → Insert Default Currency adds this code at the selection.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.dimmed)
             }
             Section("Shortcut") {
                 LabeledContent("Show or Hide Full Window") {
                     HStack {
                         Text(workspace.activeShortcut?.label ?? "Off")
                             .monospaced()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.dimmed)
                         Button(monitor == nil ? "Record…" : "Cancel") {
                             if monitor == nil { startRecording() } else { stopRecording() }
                         }
@@ -58,7 +77,7 @@ struct TallySettings: View {
                 if let recordingHint {
                     Text(recordingHint)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.dimmed)
                 } else if let error = workspace.shortcutError {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.caption)
@@ -67,8 +86,12 @@ struct TallySettings: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(preferences.colorTheme == .standard ? .automatic : .hidden)
         .frame(width: 475)
         .fixedSize(horizontal: false, vertical: true)
+        .themed(preferences.colorTheme)
+        .themedBackground(preferences.colorTheme)
+        .onChange(of: preferences.appearance) { workspace.applyAppearance() }
         .onChange(of: preferences.precision) { workspace.updateResultFormat() }
         .onChange(of: preferences.numberStyle) { workspace.updateResultFormat() }
         .onDisappear { stopRecording() }
@@ -105,5 +128,31 @@ struct TallySettings: View {
         recordingWindow = nil
         recordingHint = nil
         workspace.isRecordingShortcut = false
+    }
+}
+
+/// Label on the left, value right-aligned immediately before its stepper. A Stepper whose label is a
+/// LabeledContent keeps the value beside the label instead.
+private struct StepperRow: View {
+    let title: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let valueText: String
+
+    var body: some View {
+        LabeledContent {
+            HStack {
+                Text(valueText)
+                    .monospacedDigit()
+                    .foregroundStyle(.dimmed)
+                    .accessibilityHidden(true)
+                Stepper(title, value: $value, in: range)
+                    .labelsHidden()
+                    .accessibilityValue(valueText)
+            }
+        } label: {
+            // The stepper announces the title and value as one adjustable element.
+            Text(title).accessibilityHidden(true)
+        }
     }
 }

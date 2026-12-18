@@ -15,15 +15,24 @@ struct TallyEditor: NSViewRepresentable {
     @Environment(\.locale) private var locale
     private let services: Services
     private let font: NSFont
+    private let theme: ColorTheme
+    private let resultsWidth: CGFloat?
+    private let onResultsResize: ((CGFloat?, Bool) -> Void)?
 
     init(
         document: Binding<String>,
         services: Services,
-        font: NSFont = .monospacedSystemFont(ofSize: 15, weight: .regular)
+        font: NSFont = .monospacedSystemFont(ofSize: 15, weight: .regular),
+        theme: ColorTheme = .standard,
+        resultsWidth: CGFloat? = nil,
+        onResultsResize: ((_ width: CGFloat?, _ finished: Bool) -> Void)? = nil
     ) {
         _document = document
         self.services = services
         self.font = font
+        self.theme = theme
+        self.resultsWidth = resultsWidth
+        self.onResultsResize = onResultsResize
     }
 
     func makeCoordinator() -> Coordinator {
@@ -40,6 +49,9 @@ struct TallyEditor: NSViewRepresentable {
     func updateNSView(_ view: TallyEditorView, context: Context) {
         context.coordinator.document = $document
         view.setFont(font)
+        view.setTheme(theme)
+        view.onResultsResize = onResultsResize
+        view.setResultsWidth(resultsWidth)
         if !view.textView.string.utf16.elementsEqual(document.utf16) {
             view.replaceDocument(with: document)
         }

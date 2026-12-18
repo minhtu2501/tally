@@ -13,14 +13,18 @@ struct TallyWindow: View {
     @State private var visited: Set<UUID> = []
 
     private var library: NoteLibrary { workspace.library }
+    private var theme: ColorTheme { workspace.preferences.colorTheme }
 
     var body: some View {
         // The notes list lives in a toolbar dropdown, so the editor spans the whole window.
         detail
+        .themed(theme)
+        // Themed windows let their own background show through the title bar.
+        .toolbarBackground(theme == .standard ? .automatic : .hidden, for: .windowToolbar)
         .frame(minWidth: 520, minHeight: 370)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                NotesMenuButton(library: library, rename: beginRename, delete: workspace.requestDelete)
+                NotesMenuButton(library: library, theme: theme, rename: beginRename, delete: workspace.requestDelete)
             }
             ToolbarItem(placement: .primaryAction) {
                 SettingsLink {
@@ -82,7 +86,7 @@ struct TallyWindow: View {
             storageStatus
             footer
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color(nsColor: theme.palette.windowBackground))
     }
 
     private func noteDetail(_ note: TallyNote) -> some View {
@@ -94,7 +98,7 @@ struct TallyWindow: View {
                     .accessibilityAddTraits(.isHeader)
                 Button { beginRename(note) } label: {
                     Image(systemName: "pencil")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.dimmed)
                         .padding(5)
                 }
                 .buttonStyle(.borderless)
@@ -105,17 +109,6 @@ struct TallyWindow: View {
             .padding(.horizontal, 3)
 
             VStack(spacing: 0) {
-                HStack {
-                    Text("Calculations").frame(maxWidth: .infinity, alignment: .leading)
-                    Spacer(minLength: 0)
-                    Text("Results").frame(width: 100, alignment: .trailing)
-                }
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(Color(nsColor: .controlBackgroundColor))
-                Divider()
                 if let services = workspace.services {
                     ZStack {
                         // Keep each visited editor's caret and scroll position.
@@ -123,7 +116,7 @@ struct TallyWindow: View {
                             let selected = document.id == note.id
                             NoteEditor(
                                 host: workspace.editorHost(for: document, services: services, surface: .workspace),
-                                content: workspace.makeEditor(for: document, services: services),
+                                content: workspace.makeEditor(for: document, services: services, surface: .workspace),
                                 text: document.text, isSelected: selected
                             )
                             .opacity(selected ? 1 : 0)
@@ -196,7 +189,7 @@ struct TallyWindow: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.dimmed)
         .padding(.horizontal, 22)
         .padding(.bottom, 10)
     }
@@ -214,18 +207,20 @@ struct TallyWindow: View {
             Text(workspace.rateSummary?.datedTitle ?? "Currency Rates")
                 .font(.headline)
             if workspace.isRefreshing {
-                Text("Checking for updated rates…").foregroundStyle(.secondary)
+                Text("Checking for updated rates…").foregroundStyle(.dimmed)
             } else if let error = workspace.rateError {
-                Text("Refresh failed. \(error)").foregroundStyle(.secondary)
+                Text("Refresh failed. \(error)").foregroundStyle(.dimmed)
             }
             Text("Pairs missing from the downloaded table may use bundled fallback rates.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.dimmed)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Refresh Rates") { workspace.refreshRates() }
                 .disabled(workspace.isRefreshing)
         }
         .padding(16)
         .frame(width: 300, alignment: .leading)
+        .themed(theme)
+        .themedBackground(theme)
     }
 
     private func beginRename(_ note: TallyNote) {
