@@ -14,7 +14,8 @@ final class Stage {
     init(
         _ kind: Kind = .window, title: String, text: String, size: NSSize, dark: Bool = false,
         theme: ColorTheme = .standard, fontSize: Int = 15, resultsWidth: Double? = nil,
-        samplePrices: Bool = false, extraNotes: [(title: String, text: String)] = []
+        samplePrices: Bool = false, extraNotes: [(title: String, text: String)] = [],
+        makeUpdateController: ((TallyPreferences, @escaping @MainActor () -> Bool) -> AppUpdateController)? = nil
     ) {
         self.kind = kind
         let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TALLY_MEDIA_WORK"]!).appending(path: UUID().uuidString)
@@ -22,7 +23,10 @@ final class Stage {
         if samplePrices {
             do { try SamplePrices.save(in: root) } catch { fatalError("\(error)") }
         }
-        workspace = TallyWorkspace(root: root, defaults: MemoryDefaults(), showsMenuBarItem: false)
+        workspace = TallyWorkspace(
+            root: root, defaults: MemoryDefaults(), showsMenuBarItem: false,
+            makeUpdateController: makeUpdateController
+        )
         workspace.preferences.colorTheme = theme
         workspace.preferences.fontSize = fontSize
         workspace.preferences.resultsWidth = resultsWidth
@@ -201,17 +205,157 @@ final class Stage {
         }
     }
 
+    /// Renders the window with the real update popover anchored beneath the toolbar update indicator.
+    func imageWithUpdatePopover() -> CGImage {
+        wait(0.2)
+        let base = image()
+        let baseSize = NSSize(width: base.width / 2, height: base.height / 2)
+        let theme = workspace.preferences.colorTheme
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+
+        let rootView = UpdatePopoverView(updates: workspace.updates, theme: theme, dismiss: {})
+            .background(Color(nsColor: theme == .standard ? .windowBackgroundColor : theme.palette.windowBackground))
+            .clipShape(.rect(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color(nsColor: dark ? NSColor(white: 0.42, alpha: 0.9) : NSColor(white: 0.72, alpha: 0.9)), lineWidth: 0.5)
+            }
+        let host = NSHostingController(rootView: rootView)
+        let popWindow = FrontWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 326, height: 180),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        popWindow.isReleasedWhenClosed = false
+        popWindow.isOpaque = false
+        popWindow.backgroundColor = .clear
+        popWindow.colorSpace = .sRGB
+        popWindow.contentViewController = host
+        popWindow.layoutIfNeeded()
+        RunLoop.main.run(until: .now.addingTimeInterval(0.15))
+        host.view.layoutSubtreeIfNeeded()
+        let measured = host.view.fittingSize
+        let popSize = NSSize(width: ceil(max(326, measured.width)), height: ceil(max(100, measured.height)))
+        popWindow.setContentSize(popSize)
+        popWindow.layoutIfNeeded()
+        RunLoop.main.run(until: .now.addingTimeInterval(0.15))
+        host.view.layoutSubtreeIfNeeded()
+        let popRep = NSBitmapImageRep.canvas(popSize)
+        host.view.cacheDisplay(in: host.view.bounds, to: popRep)
+        let popImage = popRep.cgImage!
+
+        let updateButton = Self.findButton(in: window.contentView!.superview!) {
+            ($0.accessibilityLabel()?.contains("is available") == true) || ($0.toolTip?.contains("is available") == true)
+        }
+        let anchorRect = updateButton.map { $0.convert($0.bounds, to: nil) }
+            ?? NSRect(x: baseSize.width - 80, y: baseSize.height - 44, width: 28, height: 28)
+        let margin = 16.0
+        let popX = min(max(anchorRect.midX - popSize.width / 2, margin), baseSize.width - popSize.width - margin)
+        let popY = max(margin, anchorRect.minY - popSize.height - 8)
+
+        return .draw(baseSize) {
+            NSImage(cgImage: base, size: baseSize).draw(in: NSRect(origin: .zero, size: baseSize))
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.5 : 0.24)
+            shadow.shadowBlurRadius = 16
+            shadow.shadowOffset = NSSize(width: 0, height: -5)
+            shadow.set()
+            NSImage(cgImage: popImage, size: popSize).draw(in: NSRect(origin: NSPoint(x: popX, y: popY), size: popSize))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+    }
+
+    /// Triggers an immediate manual update check against the configured release source and waits for it to settle.
+    func checkForUpdates() {
+        Task { await workspace.updates.checkManually() }
+        wait(0.25)
+    }
+
+    /// Renders a real Copy as Image / Export as PNG card via `NoteImageExporter` and `NoteImageRenderer`.
+    static func exportedImagePNG(
+        title: String,
+        text: String,
+        dark: Bool = false,
+        theme: ColorTheme = .standard,
+        fontSize: Int = 15,
+        locale: Locale = Locale(identifier: "en_US")
+    ) -> Data {
+        let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TALLY_MEDIA_WORK"]!).appending(path: UUID().uuidString)
+        let workspace = TallyWorkspace(root: root, defaults: MemoryDefaults(), showsMenuBarItem: false)
+        workspace.preferences.colorTheme = theme
+        workspace.preferences.fontSize = fontSize
+        workspace.becameActive()
+        RunLoop.main.run(until: .now.addingTimeInterval(0.3))
+        guard let services = workspace.services else { fatalError("Services not ready for image export") }
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
+        NSApp.appearance = appearance
+        let snapshot = NoteExportSnapshot(noteID: UUID(), title: title, text: text, locale: locale)
+        do {
+            let document = try NoteImageExporter.prepare(snapshot: snapshot, selection: nil, services: services)
+            let rendered = try NoteImageRenderer.render(
+                document,
+                font: workspace.preferences.font,
+                theme: theme,
+                appearance: appearance
+            )
+            return try NoteImageRenderer.encodePNG(rendered)
+        } catch {
+            fatalError("Failed to render exported image: \(error)")
+        }
+    }
+
+    /// Creates an offline `AppUpdateController` returning a fixed version and marked eligible for in-place updates.
+    static func makeStaticUpdateController(
+        currentVersion: String,
+        latestVersion: String,
+        checkDate: Date
+    ) -> (TallyPreferences, @escaping @MainActor () -> Bool) -> AppUpdateController {
+        let current = AppVersion(currentVersion)!
+        let latest = AppVersion(latestVersion)!
+        let release = AppUpdateRelease(
+            version: latest,
+            tagName: "v\(latest.string)",
+            releasePageURL: URL(string: "https://github.com/minhtu2501/tally/releases/tag/v\(latest.string)")!,
+            dmgURL: URL(string: "https://github.com/minhtu2501/tally/releases/download/v\(latest.string)/Tally-\(latest.string).dmg")!,
+            checksumURL: URL(string: "https://github.com/minhtu2501/tally/releases/download/v\(latest.string)/Tally-\(latest.string).dmg.sha256")!,
+            dmgFileName: "Tally-\(latest.string).dmg",
+            checksumFileName: "Tally-\(latest.string).dmg.sha256"
+        )
+        var environment = UpdateInstallEnvironment.live
+        environment.currentVersion = { current }
+        environment.checkEligibility = { _ in .eligible }
+        let installer = AppUpdateInstaller(environment: environment)
+        let source = StaticUpdateReleaseSource(release: release)
+        return { preferences, prepareForRelaunch in
+            AppUpdateController(
+                preferences: preferences,
+                currentVersion: current,
+                releaseSource: source,
+                installer: installer,
+                now: { checkDate },
+                prepareForRelaunch: prepareForRelaunch,
+                terminate: {},
+                openURL: { _ in }
+            )
+        }
+    }
+
     /// Renders the real Settings window on the given tab at its natural compact size.
     static func settingsImage(
         tab: TallySettings.Tab,
         dark: Bool = false,
         theme: ColorTheme = .standard,
+        makeUpdateController: ((TallyPreferences, @escaping @MainActor () -> Bool) -> AppUpdateController)? = nil,
         configure: (TallyWorkspace) -> Void = { _ in }
     ) -> CGImage {
         let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TALLY_MEDIA_WORK"]!).appending(path: UUID().uuidString)
-        let workspace = TallyWorkspace(root: root, defaults: MemoryDefaults(), showsMenuBarItem: false)
+        let workspace = TallyWorkspace(
+            root: root, defaults: MemoryDefaults(), showsMenuBarItem: false,
+            makeUpdateController: makeUpdateController
+        )
         workspace.preferences.colorTheme = theme
         configure(workspace)
+        RunLoop.main.run(until: .now.addingTimeInterval(0.2))
 
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let window = FrontWindow(
@@ -300,6 +444,11 @@ private final class FrontWindow: NSWindow {
     @objc(_hasActiveAppearance) func hasActiveAppearance() -> Bool { true }
     @objc(_hasKeyAppearance) func hasActiveKeyAppearance() -> Bool { true }
     @objc(_hasMainAppearance) func hasActiveMainAppearance() -> Bool { true }
+}
+
+private struct StaticUpdateReleaseSource: UpdateReleaseSource {
+    let release: AppUpdateRelease
+    func fetchLatestRelease() async throws -> AppUpdateRelease { release }
 }
 
 /// Settings that are never written to disk, so no preferences on this Mac are read or changed.

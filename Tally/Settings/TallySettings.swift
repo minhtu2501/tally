@@ -5,14 +5,18 @@ import SwiftUI
 struct TallySettings: View {
     enum Tab: Hashable, CaseIterable, Identifiable {
         case general
+        case editor
         case backups
+        case updates
 
         var id: Self { self }
 
         var title: String {
             switch self {
             case .general: "General"
+            case .editor: "Editor"
             case .backups: "Backups"
+            case .updates: "Updates"
             }
         }
     }
@@ -22,8 +26,10 @@ struct TallySettings: View {
 
     static func groupHeadings(for tab: Tab) -> [String?] {
         switch tab {
-        case .general: [nil, "Editor", "Results", "Shortcut"]
+        case .general: [nil, "Shortcut"]
+        case .editor: ["Editor", "Results"]
         case .backups: ["Automatic Backups", "Snapshots & Recovery"]
+        case .updates: ["Automatic Checks", "Software Update"]
         }
     }
 
@@ -58,8 +64,12 @@ struct TallySettings: View {
                 switch selectedTab {
                 case .general:
                     generalPane(preferences: preferences)
+                case .editor:
+                    editorPane(preferences: preferences)
                 case .backups:
                     backupsPane
+                case .updates:
+                    updatesPane
                 }
             }
             .padding(.horizontal, 16)
@@ -81,6 +91,12 @@ struct TallySettings: View {
         .onChange(of: preferences.precision) { workspace.updateResultFormat() }
         .onChange(of: preferences.numberStyle) { workspace.updateResultFormat() }
         .onChange(of: selectedTab) { stopRecording() }
+        .onChange(of: workspace.requestedSettingsTab, initial: true) {
+            if let requested = workspace.requestedSettingsTab {
+                selectedTab = requested
+                workspace.requestedSettingsTab = nil
+            }
+        }
         .onDisappear { stopRecording() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
             if let window = notification.object as? NSWindow, window === recordingWindow {
@@ -130,46 +146,6 @@ struct TallySettings: View {
             }
 
             settingsGroup(headings[1]) {
-                settingsPickerRow("Font", selection: $preferences.fontFamily) {
-                    ForEach(TallyPreferences.EditorFont.allCases) { font in
-                        Text(font.title).tag(font)
-                    }
-                }
-                groupDivider
-                StepperRow(
-                    title: "Font Size", value: $preferences.fontSize, range: TallyPreferences.fontSizes,
-                    valueText: "\(preferences.fontSize) pt"
-                )
-            }
-
-            settingsGroup(headings[2]) {
-                settingsPickerRow("Number Format", selection: $preferences.numberStyle) {
-                    ForEach(TallyPreferences.NumberStyle.allCases) { style in
-                        Text(style.title).tag(style)
-                    }
-                }
-                groupDivider
-                StepperRow(
-                    title: "Maximum Decimal Places", value: $preferences.precision, range: TallyPreferences.precisions,
-                    valueText: "\(preferences.precision)"
-                )
-                groupDivider
-                settingsPickerRow("Default Currency", selection: $preferences.currency) {
-                    ForEach(TallyPreferences.currencies, id: \.self) { code in
-                        Text(code).tag(code)
-                    }
-                }
-                groupDivider
-                Text("Edit → Insert Default Currency adds this code at the selection.")
-                    .font(.caption)
-                    .foregroundStyle(.dimmed)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-            }
-
-            settingsGroup(headings[3]) {
                 settingsRow("Show or Hide Full Window") {
                     HStack(spacing: 8) {
                         Text(workspace.activeShortcut?.label ?? "Off")
@@ -204,6 +180,110 @@ struct TallySettings: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                 }
+            }
+        }
+    }
+
+    private func editorPane(preferences: TallyPreferences) -> some View {
+        @Bindable var preferences = preferences
+        let headings = Self.groupHeadings(for: .editor)
+
+        return VStack(alignment: .leading, spacing: 11) {
+            settingsGroup(headings[0]) {
+                settingsPickerRow("Font", selection: $preferences.fontFamily) {
+                    ForEach(TallyPreferences.EditorFont.allCases) { font in
+                        Text(font.title).tag(font)
+                    }
+                }
+                groupDivider
+                StepperRow(
+                    title: "Font Size", value: $preferences.fontSize, range: TallyPreferences.fontSizes,
+                    valueText: "\(preferences.fontSize) pt"
+                )
+            }
+
+            settingsGroup(headings[1]) {
+                settingsPickerRow("Number Format", selection: $preferences.numberStyle) {
+                    ForEach(TallyPreferences.NumberStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                groupDivider
+                StepperRow(
+                    title: "Maximum Decimal Places", value: $preferences.precision, range: TallyPreferences.precisions,
+                    valueText: "\(preferences.precision)"
+                )
+                groupDivider
+                settingsPickerRow("Default Currency", selection: $preferences.currency) {
+                    ForEach(TallyPreferences.currencies, id: \.self) { code in
+                        Text(code).tag(code)
+                    }
+                }
+                groupDivider
+                Text("Edit → Insert Default Currency adds this code at the selection.")
+                    .font(.caption)
+                    .foregroundStyle(.dimmed)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+            }
+        }
+    }
+
+    private var updatesPane: some View {
+        let headings = Self.groupHeadings(for: .updates)
+        let updates = workspace.updates
+
+        return VStack(alignment: .leading, spacing: 11) {
+            settingsGroup(headings[0]) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Automatically check for updates")
+                            .accessibilityHidden(true)
+                        Text("Tally contacts GitHub to check for updates.")
+                            .font(.caption)
+                            .foregroundStyle(.dimmed)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    Toggle("Automatically check for updates", isOn: autoUpdateToggleBinding)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .accessibilityLabel("Automatically check for updates")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+            }
+
+            settingsGroup(headings[1]) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Version \(updates.currentVersion.string)")
+                        if let lastCheck = updates.lastCheckDate {
+                            Text("Last checked \(lastCheck.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption)
+                                .foregroundStyle(.dimmed)
+                        } else {
+                            Text("Not checked yet")
+                                .font(.caption)
+                                .foregroundStyle(.dimmed)
+                        }
+                    }
+                    Spacer(minLength: 12)
+                    Button("Check Now") {
+                        Task { await updates.checkManually() }
+                    }
+                    .fixedSize()
+                    .disabled(updates.isBusy || updates.isPendingRelaunch)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+
+                groupDivider
+
+                UpdateSettingsStatusRow(updates: updates, errorColor: errorForegroundStyle)
             }
         }
     }
@@ -381,6 +461,13 @@ struct TallySettings: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+    }
+
+    private var autoUpdateToggleBinding: Binding<Bool> {
+        Binding(
+            get: { workspace.updates.automaticallyChecks },
+            set: { workspace.updates.automaticallyChecks = $0 }
+        )
     }
 
     private var backupToggleBinding: Binding<Bool> {

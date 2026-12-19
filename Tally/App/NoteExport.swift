@@ -81,6 +81,8 @@ enum NoteExportError: LocalizedError, Equatable, Sendable {
     case evaluationFailed(String)
     case clipboardUnavailable
     case writeFailed(String)
+    case imageTooTall(pixelHeight: Int, maxPixelHeight: Int, isSelection: Bool)
+    case imageEncodingFailed
 
     var errorDescription: String? {
         switch self {
@@ -96,6 +98,14 @@ enum NoteExportError: LocalizedError, Equatable, Sendable {
             "Couldn’t write to the clipboard."
         case .writeFailed(let message):
             message
+        case .imageTooTall(let pixelHeight, let maxPixelHeight, let isSelection):
+            if isSelection {
+                "The selected lines are too long for a single image (\(pixelHeight) px tall; maximum is \(maxPixelHeight) px). Select fewer lines and try again."
+            } else {
+                "This notepad is too long for a single image (\(pixelHeight) px tall; maximum is \(maxPixelHeight) px). Select fewer lines and try again."
+            }
+        case .imageEncodingFailed:
+            "Couldn’t render the notepad image."
         }
     }
 }
@@ -108,6 +118,11 @@ enum NoteExportFileNaming {
         return "\(base).\(format.fileExtension)"
     }
 
+    static func suggestedPNGFileName(for title: String) -> String {
+        let base = sanitizedBaseName(from: title, strippingExtension: "png")
+        return "\(base).png"
+    }
+
     @MainActor
     static func configureSavePanel(_ panel: NSSavePanel, title: String, format: NoteExportFormat) {
         panel.title = format.savePanelTitle
@@ -117,6 +132,17 @@ enum NoteExportFileNaming {
         panel.isExtensionHidden = false
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = suggestedFileName(for: title, format: format)
+    }
+
+    @MainActor
+    static func configurePNGSavePanel(_ panel: NSSavePanel, title: String) {
+        panel.title = "Export as PNG"
+        panel.prompt = "Export"
+        panel.allowedContentTypes = [.png]
+        panel.allowsOtherFileTypes = false
+        panel.isExtensionHidden = false
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = suggestedPNGFileName(for: title)
     }
 
     private static func sanitizedBaseName(from rawTitle: String, strippingExtension ext: String) -> String {
@@ -341,15 +367,47 @@ enum NoteExporter {
 struct NoteExportIO {
     var pasteboard: @MainActor () -> NSPasteboard
     var chooseDestination: @MainActor (_ title: String, _ format: NoteExportFormat) -> URL?
+    var choosePNGDestination: @MainActor (_ title: String) -> URL?
     var writeData: (_ data: Data, _ url: URL) throws -> Void
     var presentError: @MainActor (_ title: String, _ message: String) -> Void
     var locale: @MainActor () -> Locale
+    var appearance: @MainActor () -> NSAppearance?
+    var imageConfiguration: NoteImageRenderer.Configuration
+
+    init(
+        pasteboard: @escaping @MainActor () -> NSPasteboard,
+        chooseDestination: @escaping @MainActor (_ title: String, _ format: NoteExportFormat) -> URL?,
+        choosePNGDestination: (@MainActor (_ title: String) -> URL?)? = nil,
+        writeData: @escaping (_ data: Data, _ url: URL) throws -> Void,
+        presentError: @escaping @MainActor (_ title: String, _ message: String) -> Void,
+        locale: @escaping @MainActor () -> Locale,
+        appearance: @escaping @MainActor () -> NSAppearance? = { nil },
+        imageConfiguration: NoteImageRenderer.Configuration = NoteImageRenderer.Configuration()
+    ) {
+        self.pasteboard = pasteboard
+        self.chooseDestination = chooseDestination
+        self.choosePNGDestination = choosePNGDestination ?? { title in
+            let panel = NSSavePanel()
+            NoteExportFileNaming.configurePNGSavePanel(panel, title: title)
+            return panel.runModal() == .OK ? panel.url : nil
+        }
+        self.writeData = writeData
+        self.presentError = presentError
+        self.locale = locale
+        self.appearance = appearance
+        self.imageConfiguration = imageConfiguration
+    }
 
     static let live = NoteExportIO(
         pasteboard: { .general },
         chooseDestination: { title, format in
             let panel = NSSavePanel()
             NoteExportFileNaming.configureSavePanel(panel, title: title, format: format)
+            return panel.runModal() == .OK ? panel.url : nil
+        },
+        choosePNGDestination: { title in
+            let panel = NSSavePanel()
+            NoteExportFileNaming.configurePNGSavePanel(panel, title: title)
             return panel.runModal() == .OK ? panel.url : nil
         },
         writeData: { data, url in
@@ -377,12 +435,18 @@ struct NoteExportMenuItems: View {
         Button(NoteExportFormat.markdown.copyActionTitle) {
             workspace.copyCurrentNote(format: .markdown)
         }
+        Button(workspace.copyImageActionTitle) {
+            workspace.copyCurrentNoteAsImage()
+        }
         Divider()
         Button(NoteExportFormat.plainText.exportActionTitle) {
             workspace.exportCurrentNote(format: .plainText)
         }
         Button(NoteExportFormat.markdown.exportActionTitle) {
             workspace.exportCurrentNote(format: .markdown)
+        }
+        Button(workspace.exportPNGActionTitle) {
+            workspace.exportCurrentNoteAsPNG()
         }
     }
 }

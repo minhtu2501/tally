@@ -217,13 +217,14 @@ private struct EvaluationPass {
         case .tagTotal(let aggregation, let tag):
             guard let lines = tagged[tag] else { throw EmptyResult(reason: "No lines above are tagged #\(tag).") }
             return try aggregate(aggregation, of: lines)
-        case .finance(let operation, let principalExpr, let rateExpr, let termExpr, let termUnit):
+        case .finance(let operation, let principalExpr, let rateExpr, let termExpr, let termUnit, let compoundingPeriod):
             return try evaluateFinance(
                 operation,
                 principal: principalExpr,
                 annualRate: rateExpr,
                 term: termExpr,
                 termUnit: termUnit,
+                compoundingPeriod: compoundingPeriod,
                 range: expression.range
             )
         }
@@ -235,6 +236,7 @@ private struct EvaluationPass {
         annualRate rateExpr: Expression,
         term termExpr: Expression,
         termUnit: FinanceTermUnit,
+        compoundingPeriod: FinanceCompoundingPeriod?,
         range: SourceRange
     ) throws -> Value {
         if case .variable(let name) = principalExpr.kind,
@@ -269,6 +271,26 @@ private struct EvaluationPass {
         }
         let months = try FinanceCalculator.wholeMonths(from: termAmount, unit: termUnit, range: termExpr.range)
 
+        let compoundingPeriodMonths: Int?
+        if let compoundingPeriod {
+            let periodValue = try evaluate(compoundingPeriod.amount)
+            guard case .number(let periodAmount) = periodValue else {
+                throw Diagnostic(message: "Expected a number for the compounding period", range: compoundingPeriod.amount.range)
+            }
+            let periodMonths = try FinanceCalculator.wholeMonths(
+                from: periodAmount,
+                unit: compoundingPeriod.unit,
+                range: compoundingPeriod.amount.range,
+                subject: "Compounding period"
+            )
+            guard months.isMultiple(of: periodMonths) else {
+                throw FallbackToText()
+            }
+            compoundingPeriodMonths = periodMonths
+        } else {
+            compoundingPeriodMonths = nil
+        }
+
         let computed: Decimal
         switch operation {
         case .monthlyLoanPayment:
@@ -282,6 +304,53 @@ private struct EvaluationPass {
             )
         case .simpleInterest:
             computed = try FinanceCalculator.simpleInterest(
+                principal: principalAmount,
+                annualRate: annualRate,
+                months: months,
+                principalRange: principalExpr.range,
+                rateRange: rateExpr.range,
+                expressionRange: range
+            )
+        case .savingsBalance:
+            computed = try FinanceCalculator.savingsBalance(
+                principal: principalAmount,
+                annualRate: annualRate,
+                months: months,
+                compoundingPeriodMonths: compoundingPeriodMonths,
+                principalRange: principalExpr.range,
+                rateRange: rateExpr.range,
+                expressionRange: range
+            )
+        case .compoundInterest:
+            computed = try FinanceCalculator.compoundInterest(
+                principal: principalAmount,
+                annualRate: annualRate,
+                months: months,
+                compoundingPeriodMonths: compoundingPeriodMonths,
+                principalRange: principalExpr.range,
+                rateRange: rateExpr.range,
+                expressionRange: range
+            )
+        case .regularMonthlySaving:
+            computed = try FinanceCalculator.regularMonthlySaving(
+                monthlyDeposit: principalAmount,
+                annualRate: annualRate,
+                months: months,
+                principalRange: principalExpr.range,
+                rateRange: rateExpr.range,
+                expressionRange: range
+            )
+        case .totalLoanInterest:
+            computed = try FinanceCalculator.totalLoanInterest(
+                principal: principalAmount,
+                annualRate: annualRate,
+                months: months,
+                principalRange: principalExpr.range,
+                rateRange: rateExpr.range,
+                expressionRange: range
+            )
+        case .totalLoanRepayment:
+            computed = try FinanceCalculator.totalLoanRepayment(
                 principal: principalAmount,
                 annualRate: annualRate,
                 months: months,

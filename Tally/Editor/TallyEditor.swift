@@ -18,6 +18,7 @@ struct TallyEditor: NSViewRepresentable {
     private let theme: ColorTheme
     private let resultsWidth: CGFloat?
     private let onResultsResize: ((CGFloat?, Bool) -> Void)?
+    private let onSelectionChange: ((NSRange) -> Void)?
 
     init(
         document: Binding<String>,
@@ -25,7 +26,8 @@ struct TallyEditor: NSViewRepresentable {
         font: NSFont = .monospacedSystemFont(ofSize: 15, weight: .regular),
         theme: ColorTheme = .standard,
         resultsWidth: CGFloat? = nil,
-        onResultsResize: ((_ width: CGFloat?, _ finished: Bool) -> Void)? = nil
+        onResultsResize: ((_ width: CGFloat?, _ finished: Bool) -> Void)? = nil,
+        onSelectionChange: ((NSRange) -> Void)? = nil
     ) {
         _document = document
         self.services = services
@@ -33,6 +35,7 @@ struct TallyEditor: NSViewRepresentable {
         self.theme = theme
         self.resultsWidth = resultsWidth
         self.onResultsResize = onResultsResize
+        self.onSelectionChange = onSelectionChange
     }
 
     func makeCoordinator() -> Coordinator {
@@ -51,6 +54,7 @@ struct TallyEditor: NSViewRepresentable {
         view.setFont(font)
         view.setTheme(theme)
         view.onResultsResize = onResultsResize
+        view.onSelectionChange = onSelectionChange
         view.setResultsWidth(resultsWidth)
         if !view.textView.string.utf16.elementsEqual(document.utf16) {
             view.replaceDocument(with: document)

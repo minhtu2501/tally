@@ -151,6 +151,15 @@ final class TallyPreferences {
     var backupLastFailureMessage: String? {
         didSet { defaults.set(backupLastFailureMessage, forKey: "backupLastFailureMessage") }
     }
+    var automaticallyCheckForUpdates: Bool {
+        didSet { defaults.set(automaticallyCheckForUpdates, forKey: "automaticallyCheckForUpdates") }
+    }
+    var lastUpdateCheckDate: Date? {
+        didSet { defaults.set(lastUpdateCheckDate, forKey: "lastUpdateCheckDate") }
+    }
+    var skippedUpdateVersion: String? {
+        didSet { defaults.set(skippedUpdateVersion, forKey: "skippedUpdateVersion") }
+    }
 
     var font: NSFont { fontFamily.font(size: CGFloat(fontSize)) }
 
@@ -176,5 +185,8 @@ final class TallyPreferences {
         backupLastSuccessCount = defaults.object(forKey: "backupLastSuccessCount") as? Int
         backupLastFailureDate = defaults.object(forKey: "backupLastFailureDate") as? Date
         backupLastFailureMessage = defaults.string(forKey: "backupLastFailureMessage")
+        automaticallyCheckForUpdates = defaults.object(forKey: "automaticallyCheckForUpdates") as? Bool ?? true
+        lastUpdateCheckDate = defaults.object(forKey: "lastUpdateCheckDate") as? Date
+        skippedUpdateVersion = defaults.string(forKey: "skippedUpdateVersion")
     }
 }

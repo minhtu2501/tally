@@ -107,13 +107,14 @@ public struct Expression: Equatable, Sendable {
         case conversion(Expression, to: ConversionTarget)
         /// `#tag total`: aggregates the tagged lines above. `tag` is a `TagName` key.
         case tagTotal(Aggregation, tag: String)
-        /// Vietnamese loan installment (`vay ...`, `trả góp ...`) or simple interest (`lãi đơn ...`).
+        /// Vietnamese finance phrases (loan payments, total loan cost, simple/compound interest, savings).
         case finance(
             FinanceOperation,
             principal: Expression,
             annualRate: Expression,
             term: Expression,
-            termUnit: FinanceTermUnit
+            termUnit: FinanceTermUnit,
+            compoundingPeriod: FinanceCompoundingPeriod? = nil
         )
     }
 
@@ -161,6 +162,26 @@ public enum FinanceOperation: Equatable, Sendable {
     case monthlyLoanPayment
     /// Standalone simple interest over the term (`P * r * n / 12`).
     case simpleInterest
+    /// Savings deposit final balance (principal plus compounded interest).
+    case savingsBalance
+    /// Standalone compound interest over the term.
+    case compoundInterest
+    /// Regular monthly saving final balance with monthly compounding (`PMT * ((1 + i)^n - 1) / i`).
+    case regularMonthlySaving
+    /// Total loan interest over the whole term (`monthlyPayment * months - principal`).
+    case totalLoanInterest
+    /// Total loan amount repaid over the whole term (`monthlyPayment * months`).
+    case totalLoanRepayment
+}
+
+public struct FinanceCompoundingPeriod: Equatable, Sendable {
+    public let amount: Expression
+    public let unit: FinanceTermUnit
+
+    public init(amount: Expression, unit: FinanceTermUnit) {
+        self.amount = amount
+        self.unit = unit
+    }
 }
 
 public enum FinanceTermUnit: Equatable, Sendable {

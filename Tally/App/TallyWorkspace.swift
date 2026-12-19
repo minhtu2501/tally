@@ -24,6 +24,7 @@ final class TallyWorkspace {
     let rename: NoteRenameFlow
     let preferences: TallyPreferences
     let backups: NoteBackupController
+    let updates: AppUpdateController
     private let currencyRates: CurrencyRateService
     private let coinPrices: CoinPriceService
     private let stockPrices: StockPriceService
@@ -44,10 +45,13 @@ final class TallyWorkspace {
     private(set) var activeShortcut: GlobalShortcut?
     var isRestorePresented = false
     var isSearchPresented = false
+    var requestedSettingsTab: TallySettings.Tab?
     private(set) var pendingReveal: EditorRevealRequest?
     private(set) var exportStatus: NoteExportStatus?
+    private(set) var hasImageLineSelection = false
 
     @ObservationIgnored private var editors: [Surface: [UUID: TallyEditorHost]] = [:]
+    @ObservationIgnored private var lastSelectionSurface: Surface?
     @ObservationIgnored private var snapshot: ExchangeRateSnapshot?
     @ObservationIgnored private var coinPriceTable: [String: CoinPrice] = [:]
     @ObservationIgnored private var stockSnapshot = StockSnapshot()
@@ -79,15 +83,27 @@ final class TallyWorkspace {
         currencyRates: CurrencyRateService? = nil,
         backupStore: NoteBackupStore = NoteBackupStore(),
         showsMenuBarItem: Bool = true,
-        exportIO: NoteExportIO = .live
+        exportIO: NoteExportIO = .live,
+        makeUpdateController: ((TallyPreferences, @escaping @MainActor () -> Bool) -> AppUpdateController)? = nil
     ) {
         self.showsMenuBarItem = showsMenuBarItem
         self.exportIO = exportIO
-        library = NoteLibrary(root: root, defaults: defaults)
+        let library = NoteLibrary(root: root, defaults: defaults)
+        self.library = library
         deletion = NoteDeletionFlow(library: library)
         rename = NoteRenameFlow(library: library)
-        preferences = TallyPreferences(defaults: defaults)
+        let preferences = TallyPreferences(defaults: defaults)
+        self.preferences = preferences
         backups = NoteBackupController(library: library, preferences: preferences, store: backupStore)
+        let prepareForRelaunch: @MainActor () -> Bool = { [weak library] in
+            guard let library else { return true }
+            library.retrySaves()
+            return !library.hasUnsavedNotes
+        }
+        updates = makeUpdateController?(preferences, prepareForRelaunch) ?? AppUpdateController(
+            preferences: preferences,
+            prepareForRelaunch: prepareForRelaunch
+        )
         self.currencyRates = currencyRates ?? CurrencyRateService(cacheURL: root.appending(path: "exchange-rates.json"))
         coinPrices = CoinPriceService(scheduleURL: root.appending(path: "coin-requests.json"))
         stockPrices = StockPriceService(cacheURL: root.appending(path: "stock-prices.json"))
@@ -122,6 +138,7 @@ final class TallyWorkspace {
         }
         if rateChecks == nil { keepRatesCurrent() }
         if !backups.isScheduling { backups.keepBackupsCurrent() }
+        if !updates.isScheduling { updates.keepUpdatesCurrent() }
         becameActive()
     }
 
@@ -133,6 +150,9 @@ final class TallyWorkspace {
             Task { await checkRates() }
         }
         Task { await backups.runAutomaticBackupIfDue() }
+        if updates.isScheduling {
+            Task { await updates.checkAutomaticallyIfDue() }
+        }
         checkMarketPrices()
     }
 
@@ -140,6 +160,7 @@ final class TallyWorkspace {
     /// looked up, then asks for fresh prices if it has any. The price services decide whether a
     /// request is due, so this is safe to call on every edit.
     func checkMarketPrices() {
+        refreshImageLineSelection()
         priceCheck?.cancel()
         priceCheck = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
@@ -349,6 +370,16 @@ final class TallyWorkspace {
         openSettings?()
     }
 
+    func showUpdates() {
+        requestedSettingsTab = .updates
+        showSettings()
+    }
+
+    func checkForUpdatesManually() {
+        showUpdates()
+        Task { await updates.checkManually() }
+    }
+
     func showRestore() {
         cancelPendingSearch()
         isSearchPresented = false
@@ -515,7 +546,10 @@ final class TallyWorkspace {
         return TallyEditor(
             document: document, services: services, font: preferences.font, theme: preferences.colorTheme,
             resultsWidth: width.map { CGFloat($0) },
-            onResultsResize: { [weak self] in self?.resizeResults(on: surface, to: $0, finished: $1) }
+            onResultsResize: { [weak self] in self?.resizeResults(on: surface, to: $0, finished: $1) },
+            onSelectionChange: { [weak self] range in
+                self?.handleEditorSelectionChange(for: note.id, on: surface, range: range)
+            }
         )
     }
 
@@ -561,6 +595,33 @@ final class TallyWorkspace {
         guard let note = library.selected, let host = editors[surface]?[note.id] else { return }
         host.synchronize(note.text)
         host.focusEditor()
+        lastSelectionSurface = surface
+        refreshImageLineSelection()
+    }
+
+    private func handleEditorSelectionChange(for noteID: UUID, on surface: Surface, range: NSRange) {
+        guard library.selectedID == noteID else { return }
+        lastSelectionSurface = surface
+        guard let note = library.selected else {
+            if hasImageLineSelection { hasImageLineSelection = false }
+            return
+        }
+        let hasSelection = NoteImageSelection.selectedLineRange(in: note.text, selection: range) != nil
+        if hasImageLineSelection != hasSelection {
+            hasImageLineSelection = hasSelection
+        }
+    }
+
+    func refreshImageLineSelection() {
+        guard let note = library.selected,
+              let range = activeImageEditorHost()?.editor?.selectedRange() else {
+            if hasImageLineSelection { hasImageLineSelection = false }
+            return
+        }
+        let hasSelection = NoteImageSelection.selectedLineRange(in: note.text, selection: range) != nil
+        if hasImageLineSelection != hasSelection {
+            hasImageLineSelection = hasSelection
+        }
     }
 
     private var activeEditor: TallyEditorHost? {
@@ -571,12 +632,264 @@ final class TallyWorkspace {
         }
     }
 
+    private func activeImageEditorHost() -> TallyEditorHost? {
+        guard let id = library.selectedID else { return nil }
+        if let active = activeEditor {
+            return active
+        }
+        if quickPanel.isVisible, let host = editors[.quick]?[id] {
+            return host
+        }
+        if window?.isVisible == true, let host = editors[.workspace]?[id] {
+            return host
+        }
+        if let focused = Surface.allCases.compactMap({ editors[$0]?[id] }).first(where: { host in
+            guard let editor = host.editor else { return false }
+            return host.window?.firstResponder === editor
+        }) {
+            return focused
+        }
+        if let surface = lastSelectionSurface, let host = editors[surface]?[id] {
+            return host
+        }
+        return nil
+    }
+
+    private func resolvedImageAppearance() -> NSAppearance {
+        if let injected = exportIO.appearance() {
+            return injected
+        }
+        if let explicit = preferences.appearance.nsAppearance {
+            return explicit
+        }
+        if let hostAppearance = activeImageEditorHost()?.window?.effectiveAppearance {
+            return hostAppearance
+        }
+        if let windowAppearance = window?.effectiveAppearance {
+            return windowAppearance
+        }
+        if let appAppearance = NSApp?.effectiveAppearance {
+            return appAppearance
+        }
+        return NSAppearance(named: .aqua)!
+    }
+
     func insertCurrency() {
         activeEditor?.insertCurrency(preferences.currency)
     }
 
     var canExportCurrentNote: Bool {
         library.selected != nil && services != nil
+    }
+
+    var copyImageActionTitle: String {
+        hasImageLineSelection ? "Copy Selection as Image" : "Copy as Image"
+    }
+
+    var exportPNGActionTitle: String {
+        hasImageLineSelection ? "Export Selection as PNG…" : "Export as PNG…"
+    }
+
+    func copyCurrentNoteAsImage() {
+        Task { await performCopyCurrentNoteAsImage() }
+    }
+
+    @discardableResult
+    func performCopyCurrentNoteAsImage(
+        configuration: NoteImageRenderer.Configuration? = nil
+    ) async -> Result<EncodedNoteImage, NoteExportError> {
+        let captured: CapturedImageExport
+        switch captureImageExport(configuration: configuration) {
+        case .failure(let error):
+            exportIO.presentError("Couldn’t copy image", error.localizedDescription)
+            return .failure(error)
+        case .success(let value):
+            captured = value
+        }
+
+        let rendered: RenderedNoteImage
+        switch await evaluateAndRenderImage(captured) {
+        case .failure(let error):
+            exportIO.presentError("Couldn’t copy image", error.localizedDescription)
+            return .failure(error)
+        case .success(let image):
+            rendered = image
+        }
+
+        let encoded: EncodedNoteImage
+        let encodingResult: Result<EncodedNoteImage, NoteExportError> = await Task.detached(priority: .userInitiated) {
+            do {
+                return .success(try NoteImageRenderer.encodeForPasteboard(rendered))
+            } catch let error as NoteExportError {
+                return .failure(error)
+            } catch {
+                return .failure(.imageEncodingFailed)
+            }
+        }.value
+        switch encodingResult {
+        case .failure(let error):
+            exportIO.presentError("Couldn’t copy image", error.localizedDescription)
+            return .failure(error)
+        case .success(let value):
+            encoded = value
+        }
+
+        let pasteboard = exportIO.pasteboard()
+        guard NoteImageRenderer.writeToPasteboard(pasteboard, encoded: encoded) else {
+            let error = NoteExportError.clipboardUnavailable
+            exportIO.presentError("Couldn’t copy image", error.localizedDescription)
+            return .failure(error)
+        }
+
+        let message = rendered.document.isSelection ? "Copied selection as image" : "Copied image"
+        showExportStatus(NoteExportStatus(message: message, symbol: "doc.on.clipboard"))
+        return .success(encoded)
+    }
+
+    func exportCurrentNoteAsPNG() {
+        Task { await performExportCurrentNoteAsPNG() }
+    }
+
+    @discardableResult
+    func performExportCurrentNoteAsPNG(
+        configuration: NoteImageRenderer.Configuration? = nil
+    ) async -> Result<URL?, NoteExportError> {
+        // Capture one immutable snapshot immediately before any async work or NSSavePanel presentation.
+        let captured: CapturedImageExport
+        switch captureImageExport(configuration: configuration) {
+        case .failure(let error):
+            exportIO.presentError("Couldn’t export notepad", error.localizedDescription)
+            return .failure(error)
+        case .success(let value):
+            captured = value
+        }
+
+        let rendered: RenderedNoteImage
+        switch await evaluateAndRenderImage(captured) {
+        case .failure(let error):
+            exportIO.presentError("Couldn’t export “\(captured.snapshot.title)”", error.localizedDescription)
+            return .failure(error)
+        case .success(let image):
+            rendered = image
+        }
+
+        let pngResult: Result<Data, NoteExportError> = await Task.detached(priority: .userInitiated) {
+            do {
+                return .success(try NoteImageRenderer.encodePNG(rendered))
+            } catch let error as NoteExportError {
+                return .failure(error)
+            } catch {
+                return .failure(.imageEncodingFailed)
+            }
+        }.value
+        let pngData: Data
+        switch pngResult {
+        case .failure(let error):
+            exportIO.presentError("Couldn’t export “\(captured.snapshot.title)”", error.localizedDescription)
+            return .failure(error)
+        case .success(let data):
+            pngData = data
+        }
+
+        cancelPendingSearch()
+        isSearchPresented = false
+        if quickPanel.isVisible {
+            quickPanel.dismiss()
+            NSApp?.activate()
+        }
+
+        guard let destination = exportIO.choosePNGDestination(captured.snapshot.title) else {
+            return .success(nil)
+        }
+
+        do {
+            try exportIO.writeData(pngData, destination)
+        } catch {
+            let exportError = NoteExportError.writeFailed(error.localizedDescription)
+            exportIO.presentError("Couldn’t export “\(captured.snapshot.title)”", exportError.localizedDescription)
+            return .failure(exportError)
+        }
+
+        showExportStatus(NoteExportStatus(message: "Exported \(destination.lastPathComponent)", symbol: "checkmark.circle"))
+        return .success(destination)
+    }
+
+    private struct CapturedImageExport {
+        let snapshot: NoteExportSnapshot
+        let selection: NSRange?
+        let services: TallyEditor.Services
+        let font: NSFont
+        let theme: ColorTheme
+        let appearance: NSAppearance
+        let configuration: NoteImageRenderer.Configuration
+    }
+
+    private func captureImageExport(
+        configuration: NoteImageRenderer.Configuration?
+    ) -> Result<CapturedImageExport, NoteExportError> {
+        guard let note = library.selected else {
+            return .failure(.noSelectedNote)
+        }
+        guard let services else {
+            return .failure(.resultsPending)
+        }
+        let snapshot = NoteExportSnapshot(
+            noteID: note.id,
+            title: note.title,
+            text: note.text,
+            locale: exportIO.locale()
+        )
+        let selection = activeImageEditorHost()?.editor?.selectedRange()
+        return .success(CapturedImageExport(
+            snapshot: snapshot,
+            selection: selection,
+            services: services,
+            font: preferences.font,
+            theme: preferences.colorTheme,
+            appearance: resolvedImageAppearance(),
+            configuration: configuration ?? exportIO.imageConfiguration
+        ))
+    }
+
+    private func evaluateAndRenderImage(
+        _ captured: CapturedImageExport
+    ) async -> Result<RenderedNoteImage, NoteExportError> {
+        let snapshot = captured.snapshot
+        let selection = captured.selection
+        let services = captured.services
+        let documentResult: Result<NoteImageDocument, NoteExportError> = await Task.detached(priority: .userInitiated) {
+            do {
+                let doc = try NoteImageExporter.prepare(snapshot: snapshot, selection: selection, services: services)
+                return .success(doc)
+            } catch let error as NoteExportError {
+                return .failure(error)
+            } catch {
+                return .failure(.evaluationFailed(error.localizedDescription))
+            }
+        }.value
+
+        let document: NoteImageDocument
+        switch documentResult {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let value):
+            document = value
+        }
+
+        do {
+            let rendered = try NoteImageRenderer.render(
+                document,
+                font: captured.font,
+                theme: captured.theme,
+                appearance: captured.appearance,
+                configuration: captured.configuration
+            )
+            return .success(rendered)
+        } catch let error as NoteExportError {
+            return .failure(error)
+        } catch {
+            return .failure(.imageEncodingFailed)
+        }
     }
 
     @discardableResult

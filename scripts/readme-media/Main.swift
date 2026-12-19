@@ -7,6 +7,7 @@ import AppKit
 enum Main {
     static let scenes: [String: () -> Void] = [
         "hero": hero, "vietnamese": vietnamese, "search": search, "settings": settings,
+        "copy-as-image": copyAsImage, "update-available": updateAvailable,
         "themes": themes, "quick-notepad": quickNotepad, "trip": trip, "reference": reference, "prices": prices,
     ]
     static let output = URL(fileURLWithPath: CommandLine.arguments[2])
@@ -48,8 +49,12 @@ enum Main {
         let note = """
             # Kế hoạch tài chính
             vay 500tr lãi 9% 20 năm
+            tổng lãi vay 500tr 9% 20 năm
             trả góp 24tr 0% 12 tháng
             lãi đơn 100tr 6% 6 tháng
+            gửi 200tr 6% 3 năm
+            lãi kép 100tr 6% 3 năm
+            góp 5tr/tháng 8% 10 năm
 
             cafe = 40 x 25500 vnd
             250K + 640K
@@ -58,7 +63,7 @@ enum Main {
             Mình gửi bảng tính dự kiến nhé:
             """
         for dark in [false, true] {
-            let stage = Stage(title: "Kế hoạch tài chính", text: note, size: NSSize(width: 760, height: 422), dark: dark, resultsWidth: 210)
+            let stage = Stage(title: "Kế hoạch tài chính", text: note, size: NSSize(width: 760, height: 500), dark: dark, resultsWidth: 235)
             write(shadowed(stage.image()), to: "vietnamese-notes-\(dark ? "dark" : "light").png")
         }
     }
@@ -99,24 +104,39 @@ enum Main {
     }
 
     static func settings() {
-        let backupDate = ISO8601DateFormatter().date(from: "2025-01-01T09:00:00Z")!
-        let gap = 18.0
+        let sampleDate = ISO8601DateFormatter().date(from: "2025-01-01T09:00:00Z")!
+        let gapX = 20.0
+        let gapY = 20.0
+        let pad = 24.0
+        let makeUpToDate = Stage.makeStaticUpdateController(
+            currentVersion: "1.4.0", latestVersion: "1.4.0", checkDate: sampleDate
+        )
         for dark in [false, true] {
             let general = Stage.settingsImage(tab: .general, dark: dark)
-            let backups = Stage.settingsImage(tab: .backups, dark: dark) { workspace in
+            let editor = Stage.settingsImage(tab: .editor, dark: dark)
+            let backups = Stage.settingsImage(tab: .backups, dark: dark, configure: { workspace in
                 workspace.preferences.backupEnabled = true
                 workspace.preferences.backupFolderPath = "~/Dropbox/Tally Backups"
-                workspace.preferences.backupLastSuccessDate = backupDate
+                workspace.preferences.backupLastSuccessDate = sampleDate
                 workspace.preferences.backupLastSuccessCount = 4
+            })
+            let updates = Stage.settingsImage(tab: .updates, dark: dark, makeUpdateController: makeUpToDate) { workspace in
+                Task { await workspace.updates.checkManually() }
             }
-            let generalSize = NSSize(width: general.width / 2, height: general.height / 2)
-            let backupsSize = NSSize(width: backups.width / 2, height: backups.height / 2)
-            let pad = 24.0
-            let scale = (820 - 2 * pad - gap) / (generalSize.width + backupsSize.width)
-            let leftSize = NSSize(width: generalSize.width * scale, height: generalSize.height * scale)
-            let rightSize = NSSize(width: backupsSize.width * scale, height: backupsSize.height * scale)
-            let maxHeight = max(leftSize.height, rightSize.height)
-            let canvas = NSSize(width: 820, height: maxHeight + 2 * pad)
+
+            func ptSize(_ image: CGImage) -> NSSize {
+                NSSize(width: Double(image.width) / 2, height: Double(image.height) / 2)
+            }
+            let raw = [general, editor, backups, updates].map(ptSize)
+            let rowWidth = max(raw[0].width + raw[1].width, raw[2].width + raw[3].width)
+            let scale = (820 - 2 * pad - gapX) / rowWidth
+            let scaled = raw.map { NSSize(width: $0.width * scale, height: $0.height * scale) }
+            let topRowHeight = max(scaled[0].height, scaled[1].height)
+            let bottomRowHeight = max(scaled[2].height, scaled[3].height)
+            let canvas = NSSize(width: 820, height: topRowHeight + bottomRowHeight + gapY + 2 * pad)
+            let bottomTopY = pad + bottomRowHeight + 4
+            let topTopY = bottomTopY + gapY + topRowHeight
+
             write(.draw(canvas) {
                 NSGraphicsContext.current!.imageInterpolation = .high
                 let shadow = NSShadow()
@@ -124,13 +144,62 @@ enum Main {
                 shadow.shadowBlurRadius = 16
                 shadow.shadowOffset = NSSize(width: 0, height: -5)
                 shadow.set()
-                NSImage(cgImage: general, size: generalSize).draw(in: NSRect(
-                    x: pad, y: pad + (maxHeight - leftSize.height) + 4, width: leftSize.width, height: leftSize.height
-                ))
-                NSImage(cgImage: backups, size: backupsSize).draw(in: NSRect(
-                    x: pad + leftSize.width + gap, y: pad + (maxHeight - rightSize.height) + 4, width: rightSize.width, height: rightSize.height
-                ))
+
+                let placements: [(CGImage, NSSize, NSRect)] = [
+                    (general, raw[0], NSRect(x: pad, y: topTopY - scaled[0].height, width: scaled[0].width, height: scaled[0].height)),
+                    (editor, raw[1], NSRect(x: pad + scaled[0].width + gapX, y: topTopY - scaled[1].height, width: scaled[1].width, height: scaled[1].height)),
+                    (backups, raw[2], NSRect(x: pad, y: bottomTopY - scaled[2].height, width: scaled[2].width, height: scaled[2].height)),
+                    (updates, raw[3], NSRect(x: pad + scaled[2].width + gapX, y: bottomTopY - scaled[3].height, width: scaled[3].width, height: scaled[3].height)),
+                ]
+                for (image, originalSize, rect) in placements {
+                    NSImage(cgImage: image, size: originalSize).draw(in: rect)
+                }
             }, to: "settings-\(dark ? "dark" : "light").png")
+        }
+    }
+
+    static func copyAsImage() {
+        let note = """
+            # Two nights for three
+            nights = 2
+            room = 84 USD
+            room x nights #an
+            Dinner: 72 USD #lan
+            Coffee 18.50 USD #an
+
+            #an total
+            #lan total
+            line8 + line9
+            line10 / 3
+            """
+        for dark in [false, true] {
+            let png = Stage.exportedImagePNG(title: "Weekend trip", text: note, dark: dark)
+            let rep = NSBitmapImageRep(data: png)!
+            save(png, as: "copy-as-image-\(dark ? "dark" : "light").png", "\(rep.pixelsWide) × \(rep.pixelsHigh)")
+        }
+    }
+
+    static func updateAvailable() {
+        let note = """
+            # Dinner
+            meal = 80 USD
+            20% of meal  // tip
+            total
+
+            line4 / 4
+            line6 to EUR
+            """
+        let sampleDate = ISO8601DateFormatter().date(from: "2025-01-01T09:00:00Z")!
+        let makeUpdate = Stage.makeStaticUpdateController(
+            currentVersion: "1.4.0", latestVersion: "1.5.0", checkDate: sampleDate
+        )
+        for dark in [false, true] {
+            let stage = Stage(
+                title: "Dinner", text: note, size: NSSize(width: 760, height: 422),
+                dark: dark, makeUpdateController: makeUpdate
+            )
+            stage.checkForUpdates()
+            write(shadowed(stage.imageWithUpdatePopover()), to: "update-available-\(dark ? "dark" : "light").png")
         }
     }
 

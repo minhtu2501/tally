@@ -4,20 +4,33 @@ extension LineExpressionParser {
     private static let financeMillionWords: Set<String> = ["tr", "triệu", "trieu"]
     private static let financeBillionWords: Set<String> = ["tỷ", "tỉ", "ty"]
     private static let financeMonthWords: Set<String> = ["tháng", "thang", "month", "months"]
+    private static let financeSingularMonthWords: Set<String> = ["tháng", "thang", "month"]
     private static let financeYearWords: Set<String> = ["năm", "nam", "year", "years"]
     private static let financeAnnualQualifierWords: Set<String> = ["năm", "nam", "year", "years", "yr"]
     private static let financeNonAnnualQualifierWords: Set<String> = [
         "tháng", "thang", "month", "months", "mo", "ngày", "ngay", "day", "days",
     ]
+    private static let financeSingleWordHeads: Set<String> = ["vay", "gửi", "gui", "góp", "gop"]
     private static let financeReservedWords: Set<String> = [
-        "lãi", "lai", "suất", "suat", "đơn", "don", "góp", "gop",
+        "lãi", "lai", "suất", "suat", "đơn", "don", "kép", "kep", "góp", "gop",
+        "mỗi", "moi", "tiết", "tiet", "kiệm", "kiem",
         "trong", "kỳ", "ky", "hạn", "han", "tháng", "thang", "năm", "nam",
         "month", "months", "year", "years",
     ]
 
-    /// Attempts to parse an explicit Vietnamese loan installment (`vay ...`, `trả góp ...`)
-    /// or simple interest (`lãi đơn ...`) phrase. Restores parser state completely when the
-    /// tokens do not form a complete finance expression.
+    private struct FinanceHead {
+        let operation: FinanceOperation
+        let headCount: Int
+        let allowsMonthlyDeposit: Bool
+        let requiresMonthlyDeposit: Bool
+    }
+
+    private typealias ParsedRate = (expression: Expression, diagnostic: Diagnostic?)
+    private typealias ParsedTerm = (expression: Expression, unit: FinanceTermUnit, diagnostic: Diagnostic?)
+
+    /// Attempts to parse an explicit Vietnamese finance phrase (loan payments, total loan cost,
+    /// simple/compound interest, savings deposit, or regular monthly saving). Restores parser state
+    /// completely when the tokens do not form a complete finance expression.
     mutating func tryParseFinanceExpression(depth: Int) throws -> Expression? {
         guard let first = current, first.isWord else { return nil }
         let startIndex = cursor
@@ -31,29 +44,12 @@ extension LineExpressionParser {
         }
 
         let firstWord = Self.normalizedFinanceWord(first.spelling)
-        let operation: FinanceOperation
-        let headCount: Int
-        if firstWord == "vay" {
-            operation = .monthlyLoanPayment
-            headCount = 1
-        } else if (firstWord == "trả" || firstWord == "tra"),
-                  let second = peek(1), second.isWord,
-                  ["góp", "gop"].contains(Self.normalizedFinanceWord(second.spelling)) {
-            operation = .monthlyLoanPayment
-            headCount = 2
-        } else if (firstWord == "lãi" || firstWord == "lai"),
-                  let second = peek(1), second.isWord,
-                  ["đơn", "don"].contains(Self.normalizedFinanceWord(second.spelling)) {
-            operation = .simpleInterest
-            headCount = 2
-        } else {
-            return nil
-        }
+        guard let head = matchFinanceHead(firstWord: firstWord) else { return nil }
 
-        for offset in 0..<headCount {
+        for offset in 0..<head.headCount {
             lexemes[cursor + offset].highlight = .keyword
         }
-        cursor += headCount
+        cursor += head.headCount
 
         var firstDiagnostic: Diagnostic?
         guard let principal = parseFinancePrincipal(depth: depth + 1, diagnostic: &firstDiagnostic) else {
@@ -62,27 +58,75 @@ extension LineExpressionParser {
             return nil
         }
 
+        let operation: FinanceOperation
+        if head.allowsMonthlyDeposit, tryParseMonthlyDepositQualifier() {
+            operation = .regularMonthlySaving
+        } else if head.requiresMonthlyDeposit {
+            restore()
+            markIncompleteFinanceIfNeeded(firstWord: firstWord, startIndex: startIndex)
+            return nil
+        } else {
+            operation = head.operation
+        }
+
+        let allowsCompoundingPeriod = operation == .savingsBalance || operation == .compoundInterest
         let postPrincipalCursor = cursor
         let postPrincipalLexemes = lexemes
         let postPrincipalDiagnostic = firstDiagnostic
 
-        var parsedRate: (expression: Expression, diagnostic: Diagnostic?)?
-        var parsedTerm: (expression: Expression, unit: FinanceTermUnit, diagnostic: Diagnostic?)?
+        var parsedRate: ParsedRate?
+        var parsedTerm: ParsedTerm?
+        var parsedPeriod: ParsedTerm?
 
-        // Order 1: `<rate> <term>`, as in `vay 500tr lãi 9% 20 năm` or `lãi đơn 100tr 6% 6 tháng`.
-        if let rate = tryParseFinanceRate(depth: depth + 1),
-           let term = tryParseFinanceTerm(depth: depth + 1) {
-            parsedRate = rate
-            parsedTerm = term
-        } else {
-            // Order 2: `<term> <rate>`, as in `vay 500tr 20 năm lãi 9%` or `lãi đơn 100tr 6 tháng 6%`.
+        // Order 1: `<rate>` first, followed by either `kỳ hạn <period> <term>` or `<term> [kỳ hạn <period>]`.
+        if let rate = tryParseFinanceRate(depth: depth + 1) {
+            let postRateCursor = cursor
+            let postRateLexemes = lexemes
+            if allowsCompoundingPeriod,
+               let period = tryParseCompoundingPeriod(depth: depth + 1),
+               let term = tryParseFinanceTerm(depth: depth + 1) {
+                parsedRate = rate
+                parsedPeriod = period
+                parsedTerm = term
+            } else {
+                cursor = postRateCursor
+                lexemes = postRateLexemes
+                if let term = tryParseFinanceTerm(depth: depth + 1) {
+                    parsedRate = rate
+                    parsedTerm = term
+                    if allowsCompoundingPeriod {
+                        parsedPeriod = tryParseCompoundingPeriod(depth: depth + 1)
+                    }
+                }
+            }
+        }
+
+        // Order 2: `kỳ hạn <period> <rate> <term>` (for compound savings / compound interest).
+        if parsedRate == nil || parsedTerm == nil, allowsCompoundingPeriod {
             cursor = postPrincipalCursor
             lexemes = postPrincipalLexemes
             firstDiagnostic = postPrincipalDiagnostic
-            if let term = tryParseFinanceTerm(depth: depth + 1),
-               let rate = tryParseFinanceRate(depth: depth + 1) {
-                parsedTerm = term
+            if let period = tryParseCompoundingPeriod(depth: depth + 1),
+               let rate = tryParseFinanceRate(depth: depth + 1),
+               let term = tryParseFinanceTerm(depth: depth + 1) {
+                parsedPeriod = period
                 parsedRate = rate
+                parsedTerm = term
+            }
+        }
+
+        // Order 3: `<term>` first, with optional `kỳ hạn <period>` before or after `<rate>`.
+        if parsedRate == nil || parsedTerm == nil {
+            cursor = postPrincipalCursor
+            lexemes = postPrincipalLexemes
+            firstDiagnostic = postPrincipalDiagnostic
+            if let term = tryParseFinanceTerm(depth: depth + 1) {
+                let midPeriod = allowsCompoundingPeriod ? tryParseCompoundingPeriod(depth: depth + 1) : nil
+                if let rate = tryParseFinanceRate(depth: depth + 1) {
+                    parsedTerm = term
+                    parsedRate = rate
+                    parsedPeriod = midPeriod ?? (allowsCompoundingPeriod ? tryParseCompoundingPeriod(depth: depth + 1) : nil)
+                }
             }
         }
 
@@ -92,7 +136,7 @@ extension LineExpressionParser {
             return nil
         }
 
-        if let financeDiagnostic = firstDiagnostic ?? rate.diagnostic ?? term.diagnostic {
+        if let financeDiagnostic = firstDiagnostic ?? rate.diagnostic ?? term.diagnostic ?? parsedPeriod?.diagnostic {
             guard isAtFinanceBoundary() else {
                 restore()
                 return nil
@@ -101,6 +145,7 @@ extension LineExpressionParser {
             throw financeDiagnostic
         }
 
+        let compoundingPeriod = parsedPeriod.map { FinanceCompoundingPeriod(amount: $0.expression, unit: $0.unit) }
         let endRange = lexemes[cursor - 1].range
         return spanning(
             .finance(
@@ -108,15 +153,108 @@ extension LineExpressionParser {
                 principal: principal,
                 annualRate: rate.expression,
                 term: term.expression,
-                termUnit: term.unit
+                termUnit: term.unit,
+                compoundingPeriod: compoundingPeriod
             ),
             from: first.range,
             through: endRange
         )
     }
 
+    private func matchFinanceHead(firstWord: String) -> FinanceHead? {
+        func word(at offset: Int) -> String? {
+            guard let token = peek(offset), token.isWord else { return nil }
+            return Self.normalizedFinanceWord(token.spelling)
+        }
+
+        if firstWord == "vay" {
+            return FinanceHead(operation: .monthlyLoanPayment, headCount: 1, allowsMonthlyDeposit: false, requiresMonthlyDeposit: false)
+        }
+        if firstWord == "trả" || firstWord == "tra",
+           let second = word(at: 1), ["góp", "gop"].contains(second) {
+            return FinanceHead(operation: .monthlyLoanPayment, headCount: 2, allowsMonthlyDeposit: false, requiresMonthlyDeposit: false)
+        }
+        if firstWord == "lãi" || firstWord == "lai", let second = word(at: 1) {
+            if ["đơn", "don"].contains(second) {
+                return FinanceHead(operation: .simpleInterest, headCount: 2, allowsMonthlyDeposit: false, requiresMonthlyDeposit: false)
+            }
+            if ["kép", "kep"].contains(second) {
+                return FinanceHead(operation: .compoundInterest, headCount: 2, allowsMonthlyDeposit: false, requiresMonthlyDeposit: false)
+            }
+        }
+        if firstWord == "gửi" || firstWord == "gui" {
+            if let second = word(at: 1), ["tiết", "tiet"].contains(second),
+               let third = word(at: 2), ["kiệm", "kiem"].contains(third) {
+                return FinanceHead(operation: .savingsBalance, headCount: 3, allowsMonthlyDeposit: true, requiresMonthlyDeposit: false)
+            }
+            return FinanceHead(operation: .savingsBalance, headCount: 1, allowsMonthlyDeposit: true, requiresMonthlyDeposit: false)
+        }
+        if firstWord == "tiết" || firstWord == "tiet",
+           let second = word(at: 1), ["kiệm", "kiem"].contains(second) {
+            return FinanceHead(operation: .savingsBalance, headCount: 2, allowsMonthlyDeposit: true, requiresMonthlyDeposit: false)
+        }
+        if firstWord == "góp" || firstWord == "gop" {
+            return FinanceHead(operation: .regularMonthlySaving, headCount: 1, allowsMonthlyDeposit: true, requiresMonthlyDeposit: true)
+        }
+        if firstWord == "tổng" || firstWord == "tong", let second = word(at: 1) {
+            if ["lãi", "lai"].contains(second), let third = word(at: 2) {
+                if third == "vay" {
+                    return FinanceHead(operation: .totalLoanInterest, headCount: 3, allowsMonthlyDeposit: false, requiresMonthlyDeposit: false)
+                }
+                if ["trả", "tra"].contains(third),
+                   let fourth = word(at: 3), ["góp", "gop"].contains(fourth) {
+                    return FinanceHead(operation: .totalLoanInterest, headCount: 4, allowsMonthlyDeposit: false, requiresMonthlyDeposit: false)
+                }
+            }
+            if ["trả", "tra"].contains(second), let third = word(at: 2) {
+                if third == "vay" {
+                    return FinanceHead(operation: .totalLoanRepayment, headCount: 3, allowsMonthlyDeposit: false, requiresMonthlyDeposit: false)
+                }
+                if ["trả", "tra"].contains(third),
+                   let fourth = word(at: 3), ["góp", "gop"].contains(fourth) {
+                    return FinanceHead(operation: .totalLoanRepayment, headCount: 4, allowsMonthlyDeposit: false, requiresMonthlyDeposit: false)
+                }
+                if ["góp", "gop"].contains(third) {
+                    return FinanceHead(operation: .totalLoanRepayment, headCount: 3, allowsMonthlyDeposit: false, requiresMonthlyDeposit: false)
+                }
+            }
+        }
+        return nil
+    }
+
+    private mutating func tryParseMonthlyDepositQualifier() -> Bool {
+        if let slash = current, slash.grammarText == "/",
+           let period = peek(1), period.isWord,
+           Self.financeSingularMonthWords.contains(Self.normalizedFinanceWord(period.spelling)) {
+            lexemes[cursor].highlight = .operator
+            lexemes[cursor + 1].highlight = .unit
+            cursor += 2
+            return true
+        }
+        if let first = current, first.isWord,
+           ["mỗi", "moi"].contains(Self.normalizedFinanceWord(first.spelling)),
+           let period = peek(1), period.isWord,
+           Self.financeSingularMonthWords.contains(Self.normalizedFinanceWord(period.spelling)) {
+            lexemes[cursor].highlight = .keyword
+            lexemes[cursor + 1].highlight = .unit
+            cursor += 2
+            return true
+        }
+        return false
+    }
+
+    private mutating func tryParseCompoundingPeriod(depth: Int) -> ParsedTerm? {
+        guard let first = current, first.isWord,
+              ["kỳ", "ky"].contains(Self.normalizedFinanceWord(first.spelling)),
+              let second = peek(1), second.isWord,
+              ["hạn", "han"].contains(Self.normalizedFinanceWord(second.spelling)) else {
+            return nil
+        }
+        return tryParseFinanceTerm(depth: depth, requireKyHan: true)
+    }
+
     private mutating func markIncompleteFinanceIfNeeded(firstWord: String, startIndex: Int) {
-        guard firstWord == "vay", startIndex == contentStart, assignedName == nil,
+        guard Self.financeSingleWordHeads.contains(firstWord), startIndex == contentStart, assignedName == nil,
               let nextToken = peek(1) else { return }
         if isNumber(nextToken) || nextToken.spelling == "₫" || nextToken.grammarText == "(" {
             isIncompleteFinance = true
@@ -265,11 +403,11 @@ extension LineExpressionParser {
         return spanning(.binary(.multiply, left: base, right: factor), from: base.range, through: endRange)
     }
 
-    private mutating func tryParseFinanceRate(depth: Int) -> (expression: Expression, diagnostic: Diagnostic?)? {
+    private mutating func tryParseFinanceRate(depth: Int) -> ParsedRate? {
         let savedCursor = cursor
         let savedLexemes = lexemes
 
-        func fail() -> (expression: Expression, diagnostic: Diagnostic?)? {
+        func fail() -> ParsedRate? {
             cursor = savedCursor
             lexemes = savedLexemes
             return nil
@@ -348,20 +486,21 @@ extension LineExpressionParser {
         return (rateExpression, diagnostic)
     }
 
-    private mutating func tryParseFinanceTerm(depth: Int) -> (expression: Expression, unit: FinanceTermUnit, diagnostic: Diagnostic?)? {
+    private mutating func tryParseFinanceTerm(depth: Int, requireKyHan: Bool = false) -> ParsedTerm? {
         let savedCursor = cursor
         let savedLexemes = lexemes
 
-        func fail() -> (expression: Expression, unit: FinanceTermUnit, diagnostic: Diagnostic?)? {
+        func fail() -> ParsedTerm? {
             cursor = savedCursor
             lexemes = savedLexemes
             return nil
         }
 
-        // Optional term lead-in: `trong` or `kỳ hạn`.
+        // Optional term lead-in: `trong` or `kỳ hạn` (or required `kỳ hạn` for compounding periods).
+        var sawKyHan = false
         if let word = current, word.isWord {
             let normalized = Self.normalizedFinanceWord(word.spelling)
-            if normalized == "trong" {
+            if !requireKyHan, normalized == "trong" {
                 lexemes[cursor].highlight = .keyword
                 cursor += 1
             } else if (normalized == "kỳ" || normalized == "ky"),
@@ -370,8 +509,10 @@ extension LineExpressionParser {
                 lexemes[cursor].highlight = .keyword
                 lexemes[cursor + 1].highlight = .keyword
                 cursor += 2
+                sawKyHan = true
             }
         }
+        if requireKyHan && !sawKyHan { return fail() }
 
         guard let token = current else { return fail() }
         let signToken: ParserLexeme?

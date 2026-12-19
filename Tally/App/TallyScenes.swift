@@ -51,6 +51,11 @@ private struct TallyCommands: Commands {
     }
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") {
+                workspace.checkForUpdatesManually()
+            }
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Notepad") {
                 workspace.library.create()
@@ -70,6 +75,11 @@ private struct TallyCommands: Commands {
                 workspace.exportCurrentNote(format: .markdown)
             }
             .keyboardShortcut("e", modifiers: [.command, .shift, .option])
+            .disabled(!workspace.canExportCurrentNote || workspace.isRecordingShortcut)
+            Button(workspace.exportPNGActionTitle) {
+                guard !workspace.isRecordingShortcut else { return }
+                workspace.exportCurrentNoteAsPNG()
+            }
             .disabled(!workspace.canExportCurrentNote || workspace.isRecordingShortcut)
         }
         CommandMenu("Notepads") {
@@ -110,6 +120,11 @@ private struct TallyCommands: Commands {
                 workspace.copyCurrentNote(format: .markdown)
             }
             .keyboardShortcut("c", modifiers: [.command, .shift, .option])
+            .disabled(!workspace.canExportCurrentNote || workspace.isRecordingShortcut)
+            Button(workspace.copyImageActionTitle) {
+                guard !workspace.isRecordingShortcut else { return }
+                workspace.copyCurrentNoteAsImage()
+            }
             .disabled(!workspace.canExportCurrentNote || workspace.isRecordingShortcut)
             Divider()
             Button("Insert Default Currency") { workspace.insertCurrency() }

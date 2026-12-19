@@ -29,6 +29,11 @@ struct TallyWindow: View {
             ToolbarItem(placement: .primaryAction) {
                 NoteExportToolbarButton(workspace: workspace)
             }
+            if workspace.updates.showsToolbarIndicator {
+                ToolbarItem(placement: .primaryAction) {
+                    UpdateToolbarButton(workspace: workspace, theme: theme)
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 SettingsLink {
                     Label("Settings", systemImage: "gearshape")

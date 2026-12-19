@@ -478,6 +478,42 @@ final class NoteExportTests: XCTestCase {
         XCTAssertTrue(markdown.contains("| `lãi đơn 100tr 6% 6 tháng` | 3.000.000 ₫ |"))
     }
 
+    func testExportIncludesVietnameseSavingsCompoundAndTotalLoanPhrases() async throws {
+        let snapshot = try await makeSnapshot()
+        let locale = Locale(identifier: "vi_VN")
+        let services = makeServices(snapshot: snapshot, precision: 6, numberLocale: locale)
+
+        let text = """
+        # Tiết kiệm & vay
+        gửi 200tr 6% 3 năm
+        gửi 200tr 6% 3 năm kỳ hạn 6 tháng
+        lãi kép 100tr 6% 3 năm
+        góp 5tr/tháng 8% 10 năm
+        tổng lãi vay 500tr 9% 20 năm
+        tổng trả vay 500tr 9% 20 năm
+        Gửi mẹ: 2tr
+        """
+        let exportSnapshot = NoteExportSnapshot(noteID: UUID(), title: "Tiết kiệm & vay", text: text, locale: locale)
+
+        let plain = try NoteExporter.export(snapshot: exportSnapshot, services: services, format: .plainText)
+        let expectedPlain = [
+            "# Tiết kiệm & vay",
+            "gửi 200tr 6% 3 năm  →  238.203.200 ₫",
+            "gửi 200tr 6% 3 năm kỳ hạn 6 tháng  →  238.810.459,31 ₫",
+            "lãi kép 100tr 6% 3 năm  →  19.101.600 ₫",
+            "góp 5tr/tháng 8% 10 năm  →  914.730.175,91 ₫",
+            "tổng lãi vay 500tr 9% 20 năm  →  579.671.147,02 ₫",
+            "tổng trả vay 500tr 9% 20 năm  →  1.079.671.147,02 ₫",
+            "Gửi mẹ: 2tr",
+        ].joined(separator: "\n")
+        XCTAssertEqual(plain, expectedPlain)
+
+        let markdown = try NoteExporter.export(snapshot: exportSnapshot, services: services, format: .markdown)
+        XCTAssertTrue(markdown.contains("| `gửi 200tr 6% 3 năm` | 238.203.200 ₫ |"))
+        XCTAssertTrue(markdown.contains("| `góp 5tr/tháng 8% 10 năm` | 914.730.175,91 ₫ |"))
+        XCTAssertTrue(markdown.contains("| `tổng lãi vay 500tr 9% 20 năm` | 579.671.147,02 ₫ |"))
+    }
+
     // MARK: - Helpers
 
     private func countUnescapedPipes(in row: String) -> Int {

@@ -34,8 +34,8 @@ final class NoteBackupFlowTests: XCTestCase {
         let generalHost = NSHostingView(rootView: TallySettings(workspace: workspace, initialTab: .general))
         generalHost.layoutSubtreeIfNeeded()
         XCTAssertEqual(generalHost.fittingSize.width, 480, accuracy: 2)
-        XCTAssertGreaterThan(generalHost.fittingSize.height, 300)
-        XCTAssertLessThan(generalHost.fittingSize.height, 680, "General settings tab should stay compact")
+        XCTAssertGreaterThan(generalHost.fittingSize.height, 160)
+        XCTAssertLessThan(generalHost.fittingSize.height, 320, "General settings tab should stay compact")
 
         let defaultHost = NSHostingView(rootView: TallySettings(workspace: workspace, initialTab: .backups))
         defaultHost.layoutSubtreeIfNeeded()

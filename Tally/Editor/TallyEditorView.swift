@@ -35,6 +35,8 @@ final class TallyEditorView: NSView {
 
     /// Reports divider changes; `nil` restores the default. `finished` is false while dragging.
     var onResultsResize: ((_ width: CGFloat?, _ finished: Bool) -> Void)?
+    /// Reports text selection changes so menus can reflect full-line selections.
+    var onSelectionChange: ((NSRange) -> Void)?
 
     /// Where results are copied; tests keep the user's clipboard out of it.
     var pasteboard: NSPasteboard {
@@ -563,6 +565,7 @@ final class TallyEditorView: NSView {
 
     @objc private func selectionChanged() {
         needsLayout = true
+        onSelectionChange?(textView.selectedRange())
     }
 
     private func currentLineStarts() -> [Int] {

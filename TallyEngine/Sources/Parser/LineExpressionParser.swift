@@ -525,7 +525,7 @@ struct LineExpressionParser {
                 return .timeZone
             }
             return .ambiguous
-        case let .finance(_, principal, _, _, _):
+        case let .finance(_, principal, _, _, _, _):
             return conversionFamily(of: principal)
         default:
             return .ambiguous

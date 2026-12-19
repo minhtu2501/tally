@@ -59,6 +59,7 @@ final class TallyQuickPanelController: NSObject {
         localMonitor = nil
         outsideMonitor = nil
         panel?.orderOut(nil)
+        workspace?.refreshImageLineSelection()
     }
 
     private func monitorDismissal(panel: NSPanel, statusWindow: NSWindow, anchor: NSRect) {
@@ -197,6 +198,16 @@ struct QuickNotepadView: View {
                     }
                     .disabled(!workspace.canExportCurrentNote)
                     Button("Insert Default Currency") { workspace.insertCurrency() }
+                    Divider()
+                    if let available = workspace.updates.toolbarAvailableRelease {
+                        let title = workspace.updates.isPendingRelaunch
+                            ? "Update Installed (\(available.version.string))…"
+                            : "Update Available (\(available.version.string))…"
+                        Button(title) {
+                            workspace.showUpdates()
+                        }
+                    }
+                    Button("Check for Updates…") { workspace.checkForUpdatesManually() }
                     Button("Settings…") { workspace.showSettings() }
                     Divider()
                     Button("Quit Tally") { workspace.quit() }
