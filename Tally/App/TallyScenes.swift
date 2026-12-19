@@ -58,7 +58,26 @@ private struct TallyCommands: Commands {
             }
             .keyboardShortcut("n")
         }
+        CommandGroup(replacing: .importExport) {
+            Button(NoteExportFormat.plainText.exportActionTitle) {
+                guard !workspace.isRecordingShortcut else { return }
+                workspace.exportCurrentNote(format: .plainText)
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+            .disabled(!workspace.canExportCurrentNote || workspace.isRecordingShortcut)
+            Button(NoteExportFormat.markdown.exportActionTitle) {
+                guard !workspace.isRecordingShortcut else { return }
+                workspace.exportCurrentNote(format: .markdown)
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift, .option])
+            .disabled(!workspace.canExportCurrentNote || workspace.isRecordingShortcut)
+        }
         CommandMenu("Notepads") {
+            Button("Search All Notepads…") {
+                workspace.showSearch()
+            }
+            .keyboardShortcut("f", modifiers: [.command, .shift])
+            Divider()
             // ⌘1–⌘9 follow the notes dropdown: most recently edited first.
             let recent = Array(workspace.library.recentNotes.prefix(NoteShortcuts.digits.count))
             ForEach(Array(recent.enumerated()), id: \.element.id) { index, note in
@@ -73,8 +92,26 @@ private struct TallyCommands: Commands {
                 if let id = workspace.library.selectedID { workspace.requestDelete(id) }
             }
             .disabled(workspace.library.selected == nil)
+            Divider()
+            Button("Restore from Backup…") {
+                workspace.showRestore()
+            }
         }
         CommandGroup(after: .pasteboard) {
+            Divider()
+            Button(NoteExportFormat.plainText.copyActionTitle) {
+                guard !workspace.isRecordingShortcut else { return }
+                workspace.copyCurrentNote(format: .plainText)
+            }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+            .disabled(!workspace.canExportCurrentNote || workspace.isRecordingShortcut)
+            Button(NoteExportFormat.markdown.copyActionTitle) {
+                guard !workspace.isRecordingShortcut else { return }
+                workspace.copyCurrentNote(format: .markdown)
+            }
+            .keyboardShortcut("c", modifiers: [.command, .shift, .option])
+            .disabled(!workspace.canExportCurrentNote || workspace.isRecordingShortcut)
+            Divider()
             Button("Insert Default Currency") { workspace.insertCurrency() }
         }
         CommandGroup(replacing: .undoRedo) {

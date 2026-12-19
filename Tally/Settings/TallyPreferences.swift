@@ -130,6 +130,27 @@ final class TallyPreferences {
     var hotKey: GlobalShortcut? {
         didSet { defaults.set(hotKey.flatMap { try? JSONEncoder().encode($0) }, forKey: "windowHotKey") }
     }
+    var backupEnabled: Bool {
+        didSet { defaults.set(backupEnabled as Any?, forKey: "backupEnabled") }
+    }
+    var backupFolderBookmark: Data? {
+        didSet { defaults.set(backupFolderBookmark, forKey: "backupFolderBookmark") }
+    }
+    var backupFolderPath: String? {
+        didSet { defaults.set(backupFolderPath, forKey: "backupFolderPath") }
+    }
+    var backupLastSuccessDate: Date? {
+        didSet { defaults.set(backupLastSuccessDate, forKey: "backupLastSuccessDate") }
+    }
+    var backupLastSuccessCount: Int? {
+        didSet { defaults.set(backupLastSuccessCount, forKey: "backupLastSuccessCount") }
+    }
+    var backupLastFailureDate: Date? {
+        didSet { defaults.set(backupLastFailureDate, forKey: "backupLastFailureDate") }
+    }
+    var backupLastFailureMessage: String? {
+        didSet { defaults.set(backupLastFailureMessage, forKey: "backupLastFailureMessage") }
+    }
 
     var font: NSFont { fontFamily.font(size: CGFloat(fontSize)) }
 
@@ -148,5 +169,12 @@ final class TallyPreferences {
         resultsWidth = Self.storedWidth("resultsWidth", in: defaults)
         quickResultsWidth = Self.storedWidth("quickResultsWidth", in: defaults)
         hotKey = defaults.data(forKey: "windowHotKey").flatMap { try? JSONDecoder().decode(GlobalShortcut.self, from: $0) }
+        backupEnabled = defaults.object(forKey: "backupEnabled") as? Bool ?? false
+        backupFolderBookmark = defaults.data(forKey: "backupFolderBookmark")
+        backupFolderPath = defaults.string(forKey: "backupFolderPath")
+        backupLastSuccessDate = defaults.object(forKey: "backupLastSuccessDate") as? Date
+        backupLastSuccessCount = defaults.object(forKey: "backupLastSuccessCount") as? Int
+        backupLastFailureDate = defaults.object(forKey: "backupLastFailureDate") as? Date
+        backupLastFailureMessage = defaults.string(forKey: "backupLastFailureMessage")
     }
 }

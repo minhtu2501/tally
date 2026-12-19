@@ -6,9 +6,6 @@ struct TallyWindow: View {
 
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @State private var renameTarget: TallyNote?
-    @State private var editedTitle = ""
-    @State private var isRenaming = false
     @State private var showRates = false
     @State private var visited: Set<UUID> = []
 
@@ -24,7 +21,13 @@ struct TallyWindow: View {
         .frame(minWidth: 520, minHeight: 370)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                NotesMenuButton(library: library, theme: theme, rename: beginRename, delete: workspace.requestDelete)
+                NotesMenuButton(library: library, theme: theme, rename: workspace.rename.begin, delete: workspace.requestDelete)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                NoteSearchButton(workspace: workspace, theme: theme)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                NoteExportToolbarButton(workspace: workspace)
             }
             ToolbarItem(placement: .primaryAction) {
                 SettingsLink {
@@ -62,13 +65,17 @@ struct TallyWindow: View {
         } message: { prompt in
             Text(prompt.message)
         }
-        .alert("Rename Notepad", isPresented: $isRenaming) {
-            TextField("Name", text: $editedTitle)
-            Button("Cancel", role: .cancel) { renameTarget = nil }
-            Button("Rename") {
-                if let renameTarget { library.rename(renameTarget, to: editedTitle) }
-                renameTarget = nil
-            }
+        .sheet(
+            item: Binding(
+                get: { workspace.rename.session },
+                set: { if $0 == nil { workspace.rename.cancel() } }
+            )
+        ) { session in
+            NoteRenameSheet(flow: workspace.rename, theme: theme)
+                .id(session.id)
+        }
+        .sheet(isPresented: Binding(get: { workspace.isRestorePresented }, set: { workspace.isRestorePresented = $0 })) {
+            BackupRestoreSheet(workspace: workspace)
         }
     }
 
@@ -91,57 +98,41 @@ struct TallyWindow: View {
     }
 
     private func noteDetail(_ note: TallyNote) -> some View {
-        VStack(alignment: .leading, spacing: 13) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(note.title)
-                    .font(.system(size: 28, weight: .semibold, design: .serif))
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                Button { beginRename(note) } label: {
-                    Image(systemName: "pencil")
-                        .foregroundStyle(.dimmed)
-                        .padding(5)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Rename Notepad")
-                .help("Rename Notepad")
-                Spacer()
-            }
-            .padding(.horizontal, 3)
-
-            VStack(spacing: 0) {
-                if let services = workspace.services {
-                    ZStack {
-                        // Keep each visited editor's caret and scroll position.
-                        ForEach(library.notes.filter { $0.id == note.id || visited.contains($0.id) }) { document in
-                            let selected = document.id == note.id
-                            NoteEditor(
-                                host: workspace.editorHost(for: document, services: services, surface: .workspace),
-                                content: workspace.makeEditor(for: document, services: services, surface: .workspace),
-                                text: document.text, isSelected: selected
-                            )
-                            .opacity(selected ? 1 : 0)
-                            .allowsHitTesting(selected)
-                            .accessibilityHidden(!selected)
-                            .zIndex(selected ? 1 : 0)
-                        }
+        VStack(spacing: 0) {
+            if let services = workspace.services {
+                ZStack {
+                    // Keep each visited editor's caret and scroll position.
+                    ForEach(library.notes.filter { $0.id == note.id || visited.contains($0.id) }) { document in
+                        let selected = document.id == note.id
+                        NoteEditor(
+                            host: workspace.editorHost(for: document, services: services, surface: .workspace),
+                            content: workspace.makeEditor(for: document, services: services, surface: .workspace),
+                            text: document.text, isSelected: selected,
+                            onSelect: selected ? { host in
+                                workspace.applyPendingReveal(for: document.id, on: host)
+                            } : nil
+                        )
+                        .opacity(selected ? 1 : 0)
+                        .allowsHitTesting(selected)
+                        .accessibilityHidden(!selected)
+                        .zIndex(selected ? 1 : 0)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityLabel("Preparing the editor")
                 }
-            }
-            .clipShape(.rect(cornerRadius: 9))
-            .overlay {
-                RoundedRectangle(cornerRadius: 9).strokeBorder(.quaternary, lineWidth: 1)
-                    .allowsHitTesting(false)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("Preparing the editor")
             }
         }
+        .clipShape(.rect(cornerRadius: 9))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9).strokeBorder(.quaternary, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
         .padding(.horizontal, 20)
-        .padding(.top, 14)
+        .padding(.top, 8)
         .padding(.bottom, 10)
     }
 
@@ -186,7 +177,10 @@ struct TallyWindow: View {
 
     private var savedAndRates: some View {
         HStack(spacing: 6) {
-            if library.selected != nil, !library.hasUnsavedNotes {
+            if let status = workspace.exportStatus {
+                Label(status.message, systemImage: status.symbol)
+                    .lineLimit(1)
+            } else if library.selected != nil, !library.hasUnsavedNotes {
                 Label("Saved on this Mac", systemImage: "checkmark.circle")
             }
             Spacer()
@@ -259,12 +253,6 @@ struct TallyWindow: View {
         .frame(width: 300, alignment: .leading)
         .themed(theme)
         .themedBackground(theme)
-    }
-
-    private func beginRename(_ note: TallyNote) {
-        renameTarget = note
-        editedTitle = note.title
-        isRenaming = true
     }
 }
 

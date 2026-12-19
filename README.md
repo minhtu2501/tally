@@ -30,10 +30,10 @@ It downloads the latest release, checks its SHA-256, puts Tally in your Applicat
 - **Cryptocurrency prices**: `0.5 BTC to VND`, `BTC to USD`, `1000000 VND to ETH` for about 50 coins.
 - **Stock prices**: `$FPT`, `100 $FPT`, `10 $AAPL to VND` for Vietnamese and US tickers.
 - **Dates and time zones**: `time in Tokyo`, `PST to ICT`, `today + 3 weeks`.
-- **Notes in your own language**: decimal commas, `x` for multiply, `K`/`M` scales, labels, and plain sentences never show errors. See [docs/vietnamese-notes.md](docs/vietnamese-notes.md).
+- **Notes in your own language**: decimal commas, `x` for multiply, `K`/`M` scales, labels, Vietnamese loan payments and simple interest (`vay 500tr lãi 9% 20 năm`, `trả góp`, `lãi đơn 100tr 6% 6 tháng`), and plain sentences never show errors. See [docs/vietnamese-notes.md](docs/vietnamese-notes.md).
 - **Light, dark, or system appearance** with five color themes, and a draggable divider between calculations and results.
 - **Menu bar quick notepad** and an optional global shortcut for the full window.
-- **Several notepads**, autosaved locally as JSON. No account, no analytics, no API keys.
+- **Several notepads**, autosaved locally as JSON, with search across all notepad titles and lines (**⇧⌘F**), plain-text and Markdown copy/export with results, plus optional daily backups to a folder you choose (such as iCloud Drive or Dropbox) and safe copy-restore. No account, no analytics, no API keys.
 
 ## Install from the DMG
 
@@ -111,18 +111,26 @@ A tag is `#` and a letter, then letters, digits, `_`, or `-`. Put one or more af
 
 ## Write notes in your own language
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/vietnamese-notes-dark.png">
+  <img src="docs/media/vietnamese-notes-light.png" width="760" alt="A Tally window in Vietnamese number format showing a monthly loan payment (vay 500tr lãi 9% 20 năm → 4.498.629,78 ₫), zero-interest installment (trả góp 24tr 0% 12 tháng → 2.000.000 ₫), simple interest (lãi đơn 100tr 6% 6 tháng → 3.000.000 ₫), x to multiply, K scales, labels, and a plain Vietnamese sentence with no error.">
+</picture>
+
 Tally reads numbers the way your Mac writes them. With the Number Format setting on **System**, a Vietnamese or German Region reads `4,8` as 4.8 and `280.000` as 280000. An English Region keeps `1,234.5`. Results use the same separators. They show at most two decimals for money and other numbers, or three significant digits below one, within **Maximum Decimal Places**.
 
 ```text
 cafe = 40 x 25500 vnd                // x multiplies; shows 1.020.000 ₫
 250K + 640K                          // K, k and M scale a number: 890.000
+vay 500tr lãi 9% 20 năm              // fixed monthly payment: 4.498.629,78 ₫
+trả góp 24tr 0% 12 tháng             // zero-interest installment: 2.000.000 ₫
+lãi đơn 100tr 6% 6 tháng             // standalone simple interest: 3.000.000 ₫
 Tiền điện: 350K + 150K = 500K        // a written-out "a + b = c" is note text
 chi = 3,2(sieuthi) + 5(xangxe)       // words in parentheses after a value are labels
 Tạm ứng: 2500000                     // text before the first ":" is a label
 Mình gửi bạn chi tiết bảng tổng hợp nhé:
 ```
 
-Sentences, headings, and labelled lines that don't calculate, such as `Tạm ứng: 150tr`, show no result and no error. Dong amounts show with `₫` (`1.020.000 ₫`); type `vnd`, `VND`, or `₫` (`50.000₫`, `₫50.000`). Other currencies show their ISO code. `K`, `k`, and `M` after a number mean thousand and million, glued or spaced (`640K`, `640 K`, `2 M`); write Kelvin as `300 kelvin`, `300 °K`, or convert `to K`. A line with an `=` that isn't a `name = value` assignment, such as `3 + 4 = 7`, is note text: Tally doesn't check it and never marks it as an error. Long lines wrap in the editor, and each result stays beside the first line of its calculation. A thin scroll bar appears while you scroll and hides when idle, even if macOS always shows scroll bars.
+Sentences, headings, and labelled lines that don't calculate, such as `Tạm ứng: 150tr`, show no result and no error. For explicit Vietnamese loan and simple-interest phrases (`vay`, `trả góp`, `lãi đơn`), `tr`/`triệu` and `tỷ`/`tỉ` mean million and billion VND (while explicit currencies such as `USD` or `EUR` are preserved); loans assume a fixed annual nominal rate, equal end-of-month payments over a whole number of months, zero remaining balance, and no fees (`P·i / (1 − (1 + i)⁻ⁿ)`, or `P / n` at `0%`), and `lãi đơn` returns `P·r·n / 12`. Results keep full unrounded precision for `lineN`, `prev`, totals, currency conversions, and export. See [docs/vietnamese-notes.md](docs/vietnamese-notes.md) for all supported variations and limits. Dong amounts show with `₫` (`1.020.000 ₫`); type `vnd`, `VND`, or `₫` (`50.000₫`, `₫50.000`). Other currencies show their ISO code. `K`, `k`, and `M` after a number mean thousand and million, glued or spaced (`640K`, `640 K`, `2 M`); write Kelvin as `300 kelvin`, `300 °K`, or convert `to K`. A line with an `=` that isn't a `name = value` assignment, such as `3 + 4 = 7`, is note text: Tally doesn't check it and never marks it as an error. Long lines wrap in the editor, and each result stays beside the first line of its calculation. A thin scroll bar appears while you scroll and hides when idle, even if macOS always shows scroll bars.
 
 ## Convert cryptocurrencies
 
@@ -179,23 +187,66 @@ The panel and full window share the selected notepad, autosave, and settings. Ea
 
 - Click the notepad title to switch notes or choose **New Notepad**. The list uses the same most-recent-first order as the full window and **⌘1**–**⌘9**.
 - Click the diagonal arrows (**Open Full Window**) to continue in the full window.
-- Click **…** (**More Actions**) to insert the default currency, open **Settings…**, or quit Tally.
+- Click **…** (**More Actions**) to search all notepads, copy or export the current notepad with results, insert the default currency, open **Settings…**, or quit Tally.
 
 ## Manage notepads and settings
 
-- The full window's toolbar shows the current notepad's title next to **Settings**. Click it to open the notes list as a dropdown, most recently edited first, with a checkmark on the current notepad. Choose a title to switch notes, **New Notepad** (or press **⌘N**) to create one, or **Rename…** (also on Control-click of a title, and the pencil beside the heading) to change its name. With eight or more notepads, a search field at the top filters the list; press **Return** to open the first match.
+- The full window's toolbar shows the current notepad's title, followed by **Search All Notepads**, **Copy or Export**, and **Settings**. Click the notepad title to open the notes list as a dropdown, most recently edited first, with a checkmark on the current notepad. Choose a title to switch notes, **New Notepad** (or press **⌘N**) to create one, or **Rename…** (also on Control-click of a title) to change its name. With eight or more notepads, a search field at the top filters the list; press **Return** to open the first match.
 - To delete a notepad, hover over its row in the dropdown and click the trash button, Control-click the title and choose **Delete…**, choose **Delete “<title>”…** at the bottom of the dropdown, or choose **Notepads → Delete “<title>”…** in the menu bar. Tally asks before deleting and then moves the note's file to the macOS Trash, so you can recover it from there. Deleting the current notepad opens the next most recently edited one. Deleting the last notepad leaves a fresh empty **Untitled** notepad. The quick notepad stops listing a deleted note right away. Delete has no keyboard shortcut because **⌘⌫** deletes to the start of the line while you type.
 - Press **⌘1** through **⌘9** to open the first nine notepads in the dropdown's order, most recently edited first. The **Notepads** menu in the menu bar lists them with their shortcuts and checks the current one, and the dropdown shows each row's shortcut on hover. In the quick notepad these shortcuts switch notes in place; elsewhere they bring up the full window. They don't fire while **Settings** records a shortcut, and they don't affect typing.
 - Tally saves each edit and rename atomically to a JSON file in `~/Library/Application Support/Tally/Notes/`. It restores your last selection on launch. If a write fails, choose **Retry Save**. **Quit Tally** retries pending saves and keeps the app open if changes remain unsaved.
-- In **Settings → Shortcut → Show or Hide Full Window**, click **Record…** and press a letter, number, symbol, Space, or arrow with at least two of Control, Option, Shift, and Command. This global shortcut toggles the full window. Escape cancels recording. **Clear** disables the shortcut. Choose another combination if macOS reports a conflict.
 - Drag the divider between your calculations and their results to resize both sides, and double-click it to restore the default width. Tally remembers one width for the full window and another for the quick notepad, across all notes. Results too long for a narrow column are shortened, but **⌘-click** still copies the full value.
-- **Settings → General → Appearance** switches every Tally window between **System** (the default, which follows macOS as it changes), **Light**, and **Dark**. The change applies immediately and stays after you quit.
-- **Settings → General → Color Theme** offers **Default** (the macOS colors), **Ocean**, **Forest**, **Amber**, and **Violet**. Every theme has a light and a dark variant, so it works with any Appearance.<br>
+
+### Search all notepads
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/search-notepads-dark.png">
+  <img src="docs/media/search-notepads-light.png" width="760" alt="A Tally window with the cross-notepad search popover open beneath the magnifying glass button, showing three matches for 'trip' across Weekend trip (Line 1), Trip checklist (Title), and Monthly budget (Line 5).">
+</picture>
+
+Click the magnifying glass in the toolbar, choose **Notepads → Search All Notepads…**, or press **⇧⌘F** to search titles and content across all notepads (including committed edits from the quick notepad). Search is literal and case-insensitive, treats Vietnamese diacritics as distinct, and matches canonically equivalent Unicode spellings. Body matches show the notepad title, 1-based line number, and a short preview; use **↑**/**↓** and **Return** (or click) to open that notepad in the full window and jump straight to the matched line, or press **Escape** to close. Title-only matches open the notepad at the start. If a note changed or was deleted before you open a result, Tally refreshes the results instead of jumping to stale text.
+
+### Copy and export with results
+
+Click the share button in the toolbar, open **… → Copy or Export** in the quick notepad, or use the menu bar:
+
+- **Edit → Copy with Results (Plain Text)** (**⇧⌘C**) or **File → Export as Plain Text…** (**⇧⌘E**)
+- **Edit → Copy with Results (Markdown)** (**⌥⇧⌘C**) or **File → Export as Markdown…** (**⌥⇧⌘E**)
+
+Ordinary **⌘C** still copies only your selected text, and copying or exporting never changes your notepad, selection, focus, or undo history. Both formats preserve blank lines, comments, non-calculating lines, and logical line order, omit the line-number gutter, match the results column's precision, locale, currencies, units, totals, tags, and `lineN` values from one consistent snapshot, and save UTF-8 `.txt` or `.md` files with a sanitized suggested name without making any extra network requests.
+
+Plain text appends each calculated result with `  →  `, while Markdown writes a heading and a two-column table with escaped cells:
+
+```text
+meal = 80 USD  →  80 USD
+20% of meal  →  16 USD
+total  →  96 USD
+```
+
+```markdown
+# Dinner
+
+| Line | Result |
+| --- | ---: |
+| `meal = 80 USD` | 80 USD |
+| `20% of meal` | 16 USD |
+| `total` | 96 USD |
+```
+
+### Settings and backups
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/settings-dark.png">
+  <img src="docs/media/settings-light.png" width="820" alt="Two views of Tally's compact Settings window side by side: the General tab on the left with Appearance, Color Theme, Editor, Results, and Shortcut groups, and the Backups tab on the right with daily backup toggle, chosen folder, Backup Now, Restore, and last backup status.">
+</picture>
+
+- **Settings → General** controls **Appearance** (**System**, **Light**, or **Dark**, applied immediately across all windows), **Color Theme** (**Default**, **Ocean**, **Forest**, **Amber**, and **Violet**, each with light and dark variants), **Editor** font and size, **Results** number format, maximum decimal places, and default currency (**Edit → Insert Default Currency** inserts the literal currency code at the caret or replaces the selection without changing existing calculations).<br>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/themes-dark.png">
     <img src="docs/media/themes-light.png" width="820" alt="The same note in five windows, one for each color theme: Default, Ocean, Forest, Amber, and Violet.">
   </picture>
-- **Settings** also controls the editor font and size, number format, maximum decimal places, and default currency. **Edit → Insert Default Currency** inserts the literal currency code (initially `USD`) at the caret or replaces the selection. Include spaces and a destination yourself, as in `100 USD to EUR`. Changing the default leaves existing calculations intact.
+- In **Settings → General → Shortcut**, click **Record…** beside **Show or Hide Full Window** and press a letter, number, symbol, Space, or arrow with at least two of Control, Option, Shift, and Command. This global shortcut toggles the full window. Escape cancels recording. **Clear** disables the shortcut. Choose another combination if macOS reports a conflict.
+- **Settings → Backups** offers opt-in snapshots of all notepads to any folder you choose outside Tally's Notes folder, such as a folder in iCloud Drive or Dropbox. When enabled, Tally creates one completed JSON snapshot per day while running (including on launch after a missed day and after wake), keeps the 10 most recent Tally-owned snapshots, and never deletes other files in that folder. Click **Backup Now** to create a snapshot immediately; Settings shows the last successful backup or the latest error while preserving earlier good backups. To recover notes, open **Settings → Backups → Restore…** or **Notepads → Restore from Backup…**, pick a snapshot from the backup folder (or choose any snapshot file, legacy Tally note JSON file, or legacy `Notes` folder), and confirm **Restore Copies**. Tally validates the backup first and restores every notepad as a new copy (`<title> (Restored)`) without overwriting current notepads.
 
 ## Currency rates offline
 
@@ -253,7 +304,7 @@ xcodebuild -project Tally.xcodeproj -scheme Tally -destination "platform=macOS" 
 xcodebuild -project Tally.xcodeproj -scheme Tally -destination "platform=macOS" CODE_SIGNING_ALLOWED=NO test
 ```
 
-The `TallyEditorTests` bundle compiles the editor sources, `NoteLibrary`, and `TallyWorkspace` directly. It checks wrapping, result alignment, references and undo across both windows, autosave, note deletion, and the ⌘1–⌘9 order without launching Tally or touching its data. Deletion tests move files to a temporary folder instead of the real Trash.
+The `TallyEditorTests` bundle compiles the editor sources, `NoteLibrary`, cross-notepad search, plain-text/Markdown export, notepad rename, backup storage/scheduling, Settings, and `TallyWorkspace` directly. It checks wrapping, result alignment, references and undo across both windows, autosave, note deletion and renaming, the ⌘1–⌘9 order, cross-notepad Unicode/Vietnamese search and navigation, plain-text and Markdown export, and backup scheduling, retention, failure preservation, and recovery without launching Tally or touching its data. Deletion and backup tests use temporary folders instead of the real Trash or user backup folders.
 
 To build a release DMG like the one on the Releases page (universal arm64 + x86_64, ad-hoc signed), run:
 
@@ -268,7 +319,7 @@ To redraw the pictures in this README after changing the interface, run `scripts
 ## Architecture
 
 - `Tally/TallyApp.swift` launches `TallyScenes`, which provides the full window, Settings, and app commands. `TallyWorkspace` installs the menu bar item through `TallyQuickPanelController`, which anchors an AppKit `NSPanel` beneath the item and manages focus and dismissal.
-- The panel and full window use separate editor hosts backed by the same `NoteLibrary`. Both route edits through `TallyWorkspace` and share each note’s undo manager. `Tally/Settings/` stores preferences in UserDefaults, defines every theme palette in `ColorTheme.swift`, and registers the global shortcut for the full window.
+- The panel and full window use separate editor hosts backed by the same `NoteLibrary`. Both route edits through `TallyWorkspace` and share each note’s undo manager. `NoteBackupStore` and `NoteBackupController` handle coordinated atomic snapshot writes, retention pruning, daily scheduling, and validated copy-restore (including legacy v1 note files and `Notes` folders). `Tally/Settings/` stores preferences in UserDefaults, defines every theme palette in `ColorTheme.swift`, registers the global shortcut for the full window, and presents Settings tabs and `BackupRestoreSheet`.
 - `Tally/Editor/` embeds an AppKit `NSTextView` in SwiftUI. Edits start a 40 ms debounce. Evaluation runs off the main actor, checks cancellation between lines, and publishes the latest revision. Line-local UTF-16 spans map highlighting and results to document positions.
 - References are plain text in the note. When an edit adds or removes lines, `LineReferenceTracker` works out where each referenced line went, and `TallyEditorView` writes the new numbers before the edit reaches the note, or once an input method finishes composing. `DocumentDifference` lets undo and the other window replace only the numbers that changed.
 - `TallyEngine/Sources/Core/` defines the UI-free, Sendable contracts. `TallyParser` produces a typed syntax tree and tokens per line. `TallyEvaluator` tracks variables and aggregates for one document pass and returns a `LineResult` for every physical line, including trailing blanks. `TallyFormatter` converts typed values to localized text.

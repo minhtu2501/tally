@@ -191,6 +191,9 @@ private struct NotesMenuList: View {
             Button("Delete…", role: .destructive) { finish(.delete(entry.id)) }
         }
         .accessibilityElement(children: .contain)
+        .accessibilityAction(named: "Rename") {
+            if let note = library.notes.first(where: { $0.id == entry.id }) { finish(.rename(note)) }
+        }
         .accessibilityAction(named: "Delete") { finish(.delete(entry.id)) }
     }
 

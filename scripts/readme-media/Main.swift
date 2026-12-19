@@ -6,7 +6,8 @@ import AppKit
 @MainActor
 enum Main {
     static let scenes: [String: () -> Void] = [
-        "hero": hero, "themes": themes, "quick-notepad": quickNotepad, "trip": trip, "reference": reference, "prices": prices,
+        "hero": hero, "vietnamese": vietnamese, "search": search, "settings": settings,
+        "themes": themes, "quick-notepad": quickNotepad, "trip": trip, "reference": reference, "prices": prices,
     ]
     static let output = URL(fileURLWithPath: CommandLine.arguments[2])
 
@@ -38,8 +39,98 @@ enum Main {
             26 km to miles
             """
         for dark in [false, true] {
-            let stage = Stage(title: "Weekend trip", text: note, size: NSSize(width: 820, height: 550), dark: dark, samplePrices: true)
+            let stage = Stage(title: "Weekend trip", text: note, size: NSSize(width: 820, height: 506), dark: dark, samplePrices: true)
             write(shadowed(stage.image()), to: "tally-\(dark ? "dark" : "light").png")
+        }
+    }
+
+    static func vietnamese() {
+        let note = """
+            # Kế hoạch tài chính
+            vay 500tr lãi 9% 20 năm
+            trả góp 24tr 0% 12 tháng
+            lãi đơn 100tr 6% 6 tháng
+
+            cafe = 40 x 25500 vnd
+            250K + 640K
+            chi = 3,2(sieuthi) + 5(xangxe)
+            Tạm ứng: 2500000
+            Mình gửi bảng tính dự kiến nhé:
+            """
+        for dark in [false, true] {
+            let stage = Stage(title: "Kế hoạch tài chính", text: note, size: NSSize(width: 760, height: 422), dark: dark, resultsWidth: 210)
+            write(shadowed(stage.image()), to: "vietnamese-notes-\(dark ? "dark" : "light").png")
+        }
+    }
+
+    static func search() {
+        let budget = """
+            # Monthly budget
+            Rent: 1200 USD
+            Groceries: 360 USD
+            Utilities: 115 USD
+            Trip fund: 150 USD
+            total
+            """
+        let tripNote = """
+            # Trip split
+            room = 84 USD
+            room x 2 #an
+            Dinner: 72 USD #lan
+            #an total
+            """
+        let checklist = """
+            # Packing & airport
+            Airport taxi: 35 USD
+            Coffee: 12 USD
+            total
+            """
+        let extras: [(title: String, text: String)] = [
+            ("Trip checklist", checklist),
+            ("Weekend trip", tripNote),
+        ]
+        for dark in [false, true] {
+            let stage = Stage(
+                title: "Monthly budget", text: budget, size: NSSize(width: 760, height: 440),
+                dark: dark, extraNotes: extras
+            )
+            write(shadowed(stage.imageWithSearchPopover(query: "trip")), to: "search-notepads-\(dark ? "dark" : "light").png")
+        }
+    }
+
+    static func settings() {
+        let backupDate = ISO8601DateFormatter().date(from: "2025-01-01T09:00:00Z")!
+        let gap = 18.0
+        for dark in [false, true] {
+            let general = Stage.settingsImage(tab: .general, dark: dark)
+            let backups = Stage.settingsImage(tab: .backups, dark: dark) { workspace in
+                workspace.preferences.backupEnabled = true
+                workspace.preferences.backupFolderPath = "~/Dropbox/Tally Backups"
+                workspace.preferences.backupLastSuccessDate = backupDate
+                workspace.preferences.backupLastSuccessCount = 4
+            }
+            let generalSize = NSSize(width: general.width / 2, height: general.height / 2)
+            let backupsSize = NSSize(width: backups.width / 2, height: backups.height / 2)
+            let pad = 24.0
+            let scale = (820 - 2 * pad - gap) / (generalSize.width + backupsSize.width)
+            let leftSize = NSSize(width: generalSize.width * scale, height: generalSize.height * scale)
+            let rightSize = NSSize(width: backupsSize.width * scale, height: backupsSize.height * scale)
+            let maxHeight = max(leftSize.height, rightSize.height)
+            let canvas = NSSize(width: 820, height: maxHeight + 2 * pad)
+            write(.draw(canvas) {
+                NSGraphicsContext.current!.imageInterpolation = .high
+                let shadow = NSShadow()
+                shadow.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.45 : 0.25)
+                shadow.shadowBlurRadius = 16
+                shadow.shadowOffset = NSSize(width: 0, height: -5)
+                shadow.set()
+                NSImage(cgImage: general, size: generalSize).draw(in: NSRect(
+                    x: pad, y: pad + (maxHeight - leftSize.height) + 4, width: leftSize.width, height: leftSize.height
+                ))
+                NSImage(cgImage: backups, size: backupsSize).draw(in: NSRect(
+                    x: pad + leftSize.width + gap, y: pad + (maxHeight - rightSize.height) + 4, width: rightSize.width, height: rightSize.height
+                ))
+            }, to: "settings-\(dark ? "dark" : "light").png")
         }
     }
 

@@ -45,7 +45,8 @@ public struct TallyParser: Parser {
                 return Self.text(lexemes, parser)
             }
             // Sentences and labelled notes are plain text, not failed calculations.
-            if parser.hasLabel || parser.hasEquation || LineExpressionParser.looksLikeProse(lexemes) {
+            if parser.hasLabel || parser.hasEquation
+                || (!parser.hasFinanceDiagnostic && (parser.isIncompleteFinance || LineExpressionParser.looksLikeProse(lexemes))) {
                 return Self.text(lexemes, parser)
             }
             let diagnostic = error as? Diagnostic ?? Diagnostic(message: "Could not parse this line.")

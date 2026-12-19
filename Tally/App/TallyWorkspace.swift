@@ -8,13 +8,27 @@ import TallyEngine
 final class TallyWorkspace {
     enum Surface: CaseIterable { case workspace, quick }
 
+    struct EditorRevealRequest: Equatable {
+        let noteID: UUID
+        let range: NSRange
+        let showIndicator: Bool
+    }
+
+    enum SearchOpenOutcome: Equatable {
+        case opened(noteID: UUID, range: NSRange)
+        case stale(NoteSearchValidation)
+    }
+
     let library: NoteLibrary
     let deletion: NoteDeletionFlow
+    let rename: NoteRenameFlow
     let preferences: TallyPreferences
+    let backups: NoteBackupController
     private let currencyRates: CurrencyRateService
     private let coinPrices: CoinPriceService
     private let stockPrices: StockPriceService
     private let showsMenuBarItem: Bool
+    private let exportIO: NoteExportIO
 
     private(set) var services: TallyEditor.Services?
     private(set) var rateSummary: RateSummary?
@@ -28,6 +42,10 @@ final class TallyWorkspace {
     private(set) var stockError: String?
     private(set) var shortcutError: String?
     private(set) var activeShortcut: GlobalShortcut?
+    var isRestorePresented = false
+    var isSearchPresented = false
+    private(set) var pendingReveal: EditorRevealRequest?
+    private(set) var exportStatus: NoteExportStatus?
 
     @ObservationIgnored private var editors: [Surface: [UUID: TallyEditorHost]] = [:]
     @ObservationIgnored private var snapshot: ExchangeRateSnapshot?
@@ -42,20 +60,34 @@ final class TallyWorkspace {
     @ObservationIgnored private var openWorkspace: (() -> Void)?
     @ObservationIgnored private var openSettings: (() -> Void)?
     @ObservationIgnored private weak var window: NSWindow?
+    @ObservationIgnored private var searchRequestID = 0
+    @ObservationIgnored private var pendingOpenSearchID: Int?
+    @ObservationIgnored private var deminiaturizeObserver: (any NSObjectProtocol)?
     @ObservationIgnored private lazy var quickPanel = TallyQuickPanelController(workspace: self)
     @ObservationIgnored var isRecordingShortcut = false
     @ObservationIgnored private var localeObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var launchObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var exportStatusDismissal: Task<Void, Never>?
     @ObservationIgnored private lazy var hotKey = GlobalHotKey { [weak self] in
         if let self, !self.isRecordingShortcut { self.toggleWindow() }
     }
 
     /// `showsMenuBarItem` is false when the windows are only drawn offscreen, for the README.
-    init(root: URL, defaults: UserDefaults, currencyRates: CurrencyRateService? = nil, showsMenuBarItem: Bool = true) {
+    init(
+        root: URL,
+        defaults: UserDefaults,
+        currencyRates: CurrencyRateService? = nil,
+        backupStore: NoteBackupStore = NoteBackupStore(),
+        showsMenuBarItem: Bool = true,
+        exportIO: NoteExportIO = .live
+    ) {
         self.showsMenuBarItem = showsMenuBarItem
+        self.exportIO = exportIO
         library = NoteLibrary(root: root, defaults: defaults)
         deletion = NoteDeletionFlow(library: library)
+        rename = NoteRenameFlow(library: library)
         preferences = TallyPreferences(defaults: defaults)
+        backups = NoteBackupController(library: library, preferences: preferences, store: backupStore)
         self.currencyRates = currencyRates ?? CurrencyRateService(cacheURL: root.appending(path: "exchange-rates.json"))
         coinPrices = CoinPriceService(scheduleURL: root.appending(path: "coin-requests.json"))
         stockPrices = StockPriceService(cacheURL: root.appending(path: "stock-prices.json"))
@@ -89,6 +121,7 @@ final class TallyWorkspace {
             setShortcut(stored)
         }
         if rateChecks == nil { keepRatesCurrent() }
+        if !backups.isScheduling { backups.keepBackupsCurrent() }
         becameActive()
     }
 
@@ -99,6 +132,7 @@ final class TallyWorkspace {
         } else {
             Task { await checkRates() }
         }
+        Task { await backups.runAutomaticBackupIfDue() }
         checkMarketPrices()
     }
 
@@ -267,14 +301,24 @@ final class TallyWorkspace {
 
     func trackWindow(_ window: NSWindow) {
         self.window = window
+        if let requestID = pendingOpenSearchID, requestID == searchRequestID {
+            pendingOpenSearchID = nil
+            presentSearchWhenReady(on: window, requestID: requestID)
+        }
     }
 
     func closedWindow(_ window: NSWindow) {
-        if self.window === window { self.window = nil }
+        if self.window === window {
+            self.window = nil
+            cancelPendingSearch()
+            isSearchPresented = false
+        }
     }
 
     func toggleWindow() {
         if let window, window.isVisible && !window.isMiniaturized {
+            cancelPendingSearch()
+            isSearchPresented = false
             window.orderOut(nil)
         } else {
             showWindow()
@@ -282,24 +326,153 @@ final class TallyWorkspace {
     }
 
     func showWindow() {
+        cancelPendingSearch()
+        openOrFrontWindow()
+    }
+
+    private func openOrFrontWindow() {
         quickPanel.dismiss()
-        NSApp.activate()
+        NSApp?.activate()
         if let window {
             if window.isMiniaturized { window.deminiaturize(nil) }
-            window.makeKeyAndOrderFront(nil)
+            if !window.isMiniaturized { window.makeKeyAndOrderFront(nil) }
         } else {
             openWorkspace?()
         }
     }
 
     func showSettings() {
+        cancelPendingSearch()
+        isSearchPresented = false
         quickPanel.dismiss()
-        NSApp.activate()
+        NSApp?.activate()
         openSettings?()
+    }
+
+    func showRestore() {
+        cancelPendingSearch()
+        isSearchPresented = false
+        showWindow()
+        isRestorePresented = true
+    }
+
+    func showSearch() {
+        guard !isRecordingShortcut else { return }
+        cancelPendingSearch()
+        let requestID = searchRequestID
+
+        if let window {
+            let wasReady = window.isVisible && !window.isMiniaturized
+            let wasQuickVisible = quickPanel.isVisible
+            if !wasReady || wasQuickVisible { isSearchPresented = false }
+            openOrFrontWindow()
+            if wasReady && !wasQuickVisible {
+                isSearchPresented = true
+            } else {
+                presentSearchWhenReady(on: window, requestID: requestID)
+            }
+        } else {
+            isSearchPresented = false
+            guard openWorkspace != nil else { return }
+            pendingOpenSearchID = requestID
+            openOrFrontWindow()
+        }
+    }
+
+    private func cancelPendingSearch() {
+        searchRequestID += 1
+        pendingOpenSearchID = nil
+        removeDeminiaturizeObserver()
+    }
+
+    private func removeDeminiaturizeObserver() {
+        if let deminiaturizeObserver {
+            NotificationCenter.default.removeObserver(deminiaturizeObserver)
+            self.deminiaturizeObserver = nil
+        }
+    }
+
+    private func presentSearchWhenReady(on targetWindow: NSWindow, requestID: Int) {
+        if targetWindow.isMiniaturized {
+            removeDeminiaturizeObserver()
+            deminiaturizeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didDeminiaturizeNotification,
+                object: targetWindow,
+                queue: .main
+            ) { [weak self, weak targetWindow] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.removeDeminiaturizeObserver()
+                    guard self.searchRequestID == requestID,
+                          let targetWindow,
+                          self.window === targetWindow else {
+                        return
+                    }
+                    targetWindow.makeKeyAndOrderFront(nil)
+                    self.presentSearchOnMainTurn(for: targetWindow, requestID: requestID)
+                }
+            }
+            return
+        }
+        presentSearchOnMainTurn(for: targetWindow, requestID: requestID)
+    }
+
+    private func presentSearchOnMainTurn(for targetWindow: NSWindow, requestID: Int) {
+        DispatchQueue.main.async { [weak self, weak targetWindow] in
+            guard let self,
+                  self.searchRequestID == requestID,
+                  !self.isRecordingShortcut,
+                  !self.isRestorePresented,
+                  !self.deletion.isPresented,
+                  !self.rename.isPresented,
+                  let targetWindow,
+                  self.window === targetWindow,
+                  targetWindow.isVisible,
+                  !targetWindow.isMiniaturized else {
+                return
+            }
+            self.isSearchPresented = true
+        }
+    }
+
+    @discardableResult
+    func openSearchHit(_ hit: NoteSearchHit) -> SearchOpenOutcome {
+        let validation = NoteSearchEngine.revalidate(hit, in: library)
+        guard case .valid(let noteID, let range, let highlight) = validation else {
+            return .stale(validation)
+        }
+        cancelPendingSearch()
+        library.select(noteID)
+        isSearchPresented = false
+        for host in editors[.workspace]?.values ?? [:].values {
+            host.clearPendingReveal()
+        }
+        pendingReveal = EditorRevealRequest(noteID: noteID, range: range, showIndicator: highlight)
+        openOrFrontWindow()
+        if let host = editors[.workspace]?[noteID], host.window != nil {
+            applyPendingReveal(for: noteID, on: host)
+        }
+        return .opened(noteID: noteID, range: range)
+    }
+
+    func applyPendingReveal(for noteID: UUID, on host: TallyEditorHost) {
+        guard let request = pendingReveal else { return }
+        guard library.selectedID == request.noteID else {
+            pendingReveal = nil
+            return
+        }
+        guard request.noteID == noteID else { return }
+        pendingReveal = nil
+        if let note = library.notes.first(where: { $0.id == noteID }) {
+            host.synchronize(note.text)
+        }
+        host.reveal(range: request.range, showIndicator: request.showIndicator)
     }
 
     /// Asks to delete a note; the full window shows the confirmation.
     func requestDelete(_ id: UUID) {
+        cancelPendingSearch()
+        isSearchPresented = false
         if window?.isVisible != true || window?.isMiniaturized == true { showWindow() }
         deletion.request(id)
     }
@@ -319,6 +492,7 @@ final class TallyWorkspace {
     /// ⌘1–⌘9: open the nth note in the dropdown's order.
     func selectNote(digit: Int) {
         guard let id = NoteShortcuts.target(digit: digit, in: library, isRecordingShortcut: isRecordingShortcut) else { return }
+        cancelPendingSearch()
         library.select(id)
         // The quick panel switches in place; otherwise bring up the full window.
         if !quickPanel.isVisible { showWindow() }
@@ -399,6 +573,105 @@ final class TallyWorkspace {
 
     func insertCurrency() {
         activeEditor?.insertCurrency(preferences.currency)
+    }
+
+    var canExportCurrentNote: Bool {
+        library.selected != nil && services != nil
+    }
+
+    @discardableResult
+    func copyCurrentNote(format: NoteExportFormat) -> Result<String, NoteExportError> {
+        switch renderedCurrentNoteSnapshot(format: format) {
+        case .failure(let error):
+            exportIO.presentError("Couldn’t copy notepad", error.localizedDescription)
+            return .failure(error)
+        case .success(let payload):
+            let pasteboard = exportIO.pasteboard()
+            pasteboard.clearContents()
+            guard pasteboard.setString(payload.rendered, forType: .string) else {
+                let error = NoteExportError.clipboardUnavailable
+                exportIO.presentError("Couldn’t copy notepad", error.localizedDescription)
+                return .failure(error)
+            }
+            showExportStatus(NoteExportStatus(message: format.copiedStatusMessage, symbol: "doc.on.clipboard"))
+            return .success(payload.rendered)
+        }
+    }
+
+    @discardableResult
+    func exportCurrentNote(format: NoteExportFormat) -> Result<URL?, NoteExportError> {
+        // Capture and render one consistent snapshot before opening NSSavePanel so background
+        // rate updates or edits cannot produce torn output.
+        let payload: (snapshot: NoteExportSnapshot, rendered: String)
+        switch renderedCurrentNoteSnapshot(format: format) {
+        case .failure(let error):
+            exportIO.presentError("Couldn’t export notepad", error.localizedDescription)
+            return .failure(error)
+        case .success(let prepared):
+            payload = prepared
+        }
+
+        let data = Data(payload.rendered.utf8)
+        cancelPendingSearch()
+        isSearchPresented = false
+        if quickPanel.isVisible {
+            quickPanel.dismiss()
+            NSApp?.activate()
+        }
+
+        guard let destination = exportIO.chooseDestination(payload.snapshot.title, format) else {
+            return .success(nil)
+        }
+
+        do {
+            try exportIO.writeData(data, destination)
+        } catch {
+            let exportError = NoteExportError.writeFailed(error.localizedDescription)
+            exportIO.presentError("Couldn’t export “\(payload.snapshot.title)”", exportError.localizedDescription)
+            return .failure(exportError)
+        }
+
+        showExportStatus(NoteExportStatus(message: "Exported \(destination.lastPathComponent)", symbol: "checkmark.circle"))
+        return .success(destination)
+    }
+
+    private func renderedCurrentNoteSnapshot(
+        format: NoteExportFormat
+    ) -> Result<(snapshot: NoteExportSnapshot, rendered: String), NoteExportError> {
+        guard let note = library.selected else {
+            return .failure(.noSelectedNote)
+        }
+        guard let services else {
+            return .failure(.resultsPending)
+        }
+        let snapshot = NoteExportSnapshot(
+            noteID: note.id,
+            title: note.title,
+            text: note.text,
+            locale: exportIO.locale()
+        )
+        do {
+            let rendered = try NoteExporter.export(snapshot: snapshot, services: services, format: format)
+            return .success((snapshot, rendered))
+        } catch let error as NoteExportError {
+            return .failure(error)
+        } catch {
+            return .failure(.evaluationFailed(error.localizedDescription))
+        }
+    }
+
+    private func showExportStatus(_ status: NoteExportStatus) {
+        exportStatusDismissal?.cancel()
+        exportStatus = status
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: status.message,
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+        exportStatusDismissal = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            self?.exportStatus = nil
+        }
     }
 
     func undo() {

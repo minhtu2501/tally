@@ -100,6 +100,10 @@ struct MarketUsage {
             case .currency(let code), .symbol(let code): return use(code) || depends
             case .unit, .timeZone: return depends
             }
+        case .finance(_, let principal, let annualRate, let term, _):
+            let first = read(principal)
+            let second = read(annualRate)
+            return read(term) || second || first
         }
     }
 

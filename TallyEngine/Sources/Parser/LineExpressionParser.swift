@@ -49,16 +49,16 @@ struct LineExpressionParser {
         "etc", "europe", "indian", "pacific",
     ]
 
-    private var lexemes: [ParserLexeme]
-    private let codeEnd: Int
-    private var cursor = 0
+    var lexemes: [ParserLexeme]
+    let codeEnd: Int
+    var cursor = 0
     /// The line starts with a `Label:` prefix, so a failure reads as note text rather than an error.
     private(set) var hasLabel = false
-    private var contentStart = 0
+    var contentStart = 0
     /// The line is a label or heading with nothing to calculate.
     private(set) var isText = false
     /// A number carries a glued word suffix that may be note shorthand, as in `150tr`.
-    private(set) var hasGluedSuffix = false
+    var hasGluedSuffix = false
     /// The line has an `=` that is not a `name = expression` assignment, as in `3 + 4 = 7`.
     /// Such a line is a written-out sum in a note, never a calculation or an error.
     private(set) var hasEquation = false
@@ -66,6 +66,10 @@ struct LineExpressionParser {
     private(set) var usesTagTotal = false
     /// The name in `name = expression`, even when the expression fails.
     private(set) var assignedName: String?
+    /// True when the line starts with an incomplete `vay ...` finance phrase during typing.
+    var isIncompleteFinance = false
+    /// True when a complete finance phrase failed with an explicit finance diagnostic (e.g. `%/tháng`).
+    var hasFinanceDiagnostic = false
 
     /// With `readsTagTotals`, tags are part of the calculation; otherwise it ends at the first one.
     init(lexemes: [ParserLexeme], readsTagTotals: Bool = false) {
@@ -196,9 +200,9 @@ struct LineExpressionParser {
         }
     }
 
-    private var current: ParserLexeme? { peek() }
+    var current: ParserLexeme? { peek() }
 
-    private func peek(_ ahead: Int = 0) -> ParserLexeme? {
+    func peek(_ ahead: Int = 0) -> ParserLexeme? {
         let index = cursor + ahead
         return index < codeEnd ? lexemes[index] : nil
     }
@@ -228,11 +232,11 @@ struct LineExpressionParser {
         }
     }
 
-    private func isIdentifier(_ token: ParserLexeme) -> Bool {
+    func isIdentifier(_ token: ParserLexeme) -> Bool {
         token.isWord && token.highlight == .identifier && !token.spelling.hasPrefix("°") && token.spelling != "₫"
     }
 
-    private mutating func parseExpression(minimum: Int, depth: Int) throws -> Expression {
+    mutating func parseExpression(minimum: Int, depth: Int) throws -> Expression {
         guard depth < Self.maximumDepth else { throw failure("This expression is nested too deeply.") }
         var left = try parsePrefix(depth: depth)
 
@@ -361,6 +365,7 @@ struct LineExpressionParser {
             let amount = parseNumber()
             return spanning(.money(amount, currencyCode: "VND"), from: token.range, through: amount.range)
         case .word:
+            if let finance = try tryParseFinanceExpression(depth: depth) { return finance }
             return try parseWord(token)
         case .punctuation where token.grammarText == "(":
             cursor += 1
@@ -394,13 +399,13 @@ struct LineExpressionParser {
         return spanning(kind, from: first.range, through: second.range)
     }
 
-    private func isNumber(_ token: ParserLexeme) -> Bool {
+    func isNumber(_ token: ParserLexeme) -> Bool {
         if case .number = token.kind { return true }
         return false
     }
 
     /// Reads the number at the cursor and a scale word after it, as in `640 K` (640,000) or `2 M`.
-    private mutating func parseNumber() -> Expression {
+    mutating func parseNumber() -> Expression {
         guard case let .number(decimal, scale) = lexemes[cursor].kind else {
             preconditionFailure("parseNumber() requires a number token")
         }
@@ -457,7 +462,7 @@ struct LineExpressionParser {
         return spanning(kind, from: expression.range, through: token.range)
     }
 
-    private static func currencyCode(for word: String) -> String? {
+    static func currencyCode(for word: String) -> String? {
         currencyCodes.contains(word) ? word : currencyWords[word.lowercased()] ?? (CoinCatalog.isCoin(word) ? word : nil)
     }
 
@@ -520,6 +525,8 @@ struct LineExpressionParser {
                 return .timeZone
             }
             return .ambiguous
+        case let .finance(_, principal, _, _, _):
+            return conversionFamily(of: principal)
         default:
             return .ambiguous
         }
@@ -570,7 +577,7 @@ struct LineExpressionParser {
         cursor += count
     }
 
-    private func spanning(_ kind: Expression.Kind, from first: SourceRange, through last: SourceRange) -> Expression {
+    func spanning(_ kind: Expression.Kind, from first: SourceRange, through last: SourceRange) -> Expression {
         let range = SourceRange(location: first.location, length: last.location + last.length - first.location)
         return Expression(kind: kind, range: range)
     }

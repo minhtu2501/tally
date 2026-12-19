@@ -148,6 +148,101 @@ final class NoteLibrary {
         }
     }
 
+    /// Current committed notes for a backup snapshot, in stable creation order.
+    func backupRecords() -> [NoteBackupRecord] {
+        notes
+            .sorted {
+                if $0.created == $1.created { return $0.id.uuidString < $1.id.uuidString }
+                return $0.created < $1.created
+            }
+            .map { note in
+                NoteBackupRecord(
+                    version: 1,
+                    id: note.id,
+                    created: note.created,
+                    modified: note.modified,
+                    title: note.title,
+                    text: note.text
+                )
+            }
+    }
+
+    /// Restores validated records as brand-new copies with fresh IDs and distinct titles.
+    /// Writes every copy to disk before mutating memory, rolling back any partial batch on failure.
+    @discardableResult
+    func restoreCopies(from records: [NoteBackupRecord]) throws -> [TallyNote] {
+        guard !records.isEmpty else { throw NoteBackupError.emptySnapshot }
+        for record in records {
+            guard record.version == 1 else { throw NoteBackupError.unsupportedVersion(record.version) }
+            guard !record.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw NoteBackupError.corruptedSnapshot("A notepad has an empty title.")
+            }
+        }
+
+        let existingIDs = Set(notes.map(\.id))
+        var usedTitles = Set(notes.map(\.title))
+        let now = Date.now
+        var prepared: [(note: TallyNote, url: URL, data: Data)] = []
+        let encoder = JSONEncoder()
+
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for (index, record) in records.enumerated() {
+                var newID = UUID()
+                while existingIDs.contains(newID) || FileManager.default.fileExists(atPath: fileURL(for: newID).path) {
+                    newID = UUID()
+                }
+                let restoredTitle = Self.uniqueRestoredTitle(for: record.title, usedTitles: &usedTitles)
+                let note = TallyNote(
+                    id: newID,
+                    created: record.created,
+                    modified: now.addingTimeInterval(TimeInterval(-index) * 0.001),
+                    title: restoredTitle,
+                    text: record.text
+                )
+                let fileRecord = Record(version: 1, id: note.id, created: note.created, title: note.title, text: note.text)
+                let data = try encoder.encode(fileRecord)
+                prepared.append((note, fileURL(for: note.id), data))
+            }
+        } catch let error as NoteBackupError {
+            throw error
+        } catch {
+            throw NoteBackupError.restoreFailed(error.localizedDescription)
+        }
+
+        var writtenURLs: [URL] = []
+        do {
+            for item in prepared {
+                try item.data.write(to: item.url, options: .atomic)
+                writtenURLs.append(item.url)
+            }
+        } catch {
+            for url in writtenURLs {
+                try? FileManager.default.removeItem(at: url)
+            }
+            throw NoteBackupError.restoreFailed(error.localizedDescription)
+        }
+
+        let restoredNotes = prepared.map(\.note)
+        notes.append(contentsOf: restoredNotes)
+        if let first = restoredNotes.first {
+            select(first.id)
+        }
+        return restoredNotes
+    }
+
+    private static func uniqueRestoredTitle(for original: String, usedTitles: inout Set<String>) -> String {
+        let base = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        var candidate = "\(base) (Restored)"
+        var suffix = 2
+        while usedTitles.contains(candidate) {
+            candidate = "\(base) (Restored \(suffix))"
+            suffix += 1
+        }
+        usedTitles.insert(candidate)
+        return candidate
+    }
+
     private func save(_ note: TallyNote) {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

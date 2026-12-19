@@ -14,7 +14,7 @@ final class Stage {
     init(
         _ kind: Kind = .window, title: String, text: String, size: NSSize, dark: Bool = false,
         theme: ColorTheme = .standard, fontSize: Int = 15, resultsWidth: Double? = nil,
-        samplePrices: Bool = false
+        samplePrices: Bool = false, extraNotes: [(title: String, text: String)] = []
     ) {
         self.kind = kind
         let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TALLY_MEDIA_WORK"]!).appending(path: UUID().uuidString)
@@ -28,6 +28,13 @@ final class Stage {
         workspace.preferences.resultsWidth = resultsWidth
         workspace.preferences.quickResultsWidth = resultsWidth
         let note = workspace.library.selected!
+        for extra in extraNotes {
+            let created = workspace.library.create()
+            workspace.library.rename(created, to: extra.title)
+            workspace.library.edit(created, text: extra.text)
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        workspace.library.select(note.id)
         workspace.library.rename(note, to: title)
         workspace.library.edit(note, text: text)
 
@@ -125,12 +132,114 @@ final class Stage {
 
     /// The whole window, including its title bar, at two pixels per point. `pointer` is drawn in.
     func image(pointer: Pointer? = nil) -> CGImage {
-        let view = kind == .window ? window.contentView!.superview! : window.contentView!
+        if kind == .quick {
+            let view = window.contentView!
+            view.layoutSubtreeIfNeeded()
+            let drawn = NSBitmapImageRep.canvas(view.bounds.size)
+            view.cacheDisplay(in: view.bounds, to: drawn)
+            return drawn.cgImage!
+        }
+        return Self.captureWindow(window, pointer: pointer)
+    }
+
+    /// Renders the window with the real cross-notepad search popover anchored beneath the search button.
+    func imageWithSearchPopover(query: String) -> CGImage {
+        let base = image()
+        let baseSize = NSSize(width: base.width / 2, height: base.height / 2)
+        let theme = workspace.preferences.colorTheme
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+
+        let rootView = NoteSearchPopover(workspace: workspace, theme: theme, initialQuery: query)
+            .background(Color(nsColor: theme == .standard ? .windowBackgroundColor : theme.palette.windowBackground))
+            .clipShape(.rect(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color(nsColor: dark ? NSColor(white: 0.42, alpha: 0.9) : NSColor(white: 0.72, alpha: 0.9)), lineWidth: 0.5)
+            }
+        let host = NSHostingController(rootView: rootView)
+        let popWindow = FrontWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 416, height: 360),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        popWindow.isReleasedWhenClosed = false
+        popWindow.isOpaque = false
+        popWindow.backgroundColor = .clear
+        popWindow.colorSpace = .sRGB
+        popWindow.contentViewController = host
+        popWindow.layoutIfNeeded()
+        RunLoop.main.run(until: .now.addingTimeInterval(0.15))
+        host.view.layoutSubtreeIfNeeded()
+        let measured = host.view.fittingSize
+        let popSize = NSSize(width: ceil(max(416, measured.width)), height: ceil(max(132, measured.height)))
+        popWindow.setContentSize(popSize)
+        popWindow.layoutIfNeeded()
+        RunLoop.main.run(until: .now.addingTimeInterval(0.15))
+        host.view.layoutSubtreeIfNeeded()
+        let popRep = NSBitmapImageRep.canvas(popSize)
+        host.view.cacheDisplay(in: host.view.bounds, to: popRep)
+        let popImage = popRep.cgImage!
+
+        let searchButton = Self.findButton(in: window.contentView!.superview!) {
+            $0.accessibilityLabel() == "Search All Notepads" || ($0.toolTip?.contains("Search All Notepads") == true)
+        }
+        let anchorRect = searchButton.map { $0.convert($0.bounds, to: nil) }
+            ?? NSRect(x: baseSize.width - 120, y: baseSize.height - 44, width: 28, height: 28)
+        let margin = 16.0
+        let popX = min(max(anchorRect.midX - popSize.width / 2, margin), baseSize.width - popSize.width - margin)
+        let popY = max(margin, anchorRect.minY - popSize.height - 8)
+
+        return .draw(baseSize) {
+            NSImage(cgImage: base, size: baseSize).draw(in: NSRect(origin: .zero, size: baseSize))
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.5 : 0.24)
+            shadow.shadowBlurRadius = 16
+            shadow.shadowOffset = NSSize(width: 0, height: -5)
+            shadow.set()
+            NSImage(cgImage: popImage, size: popSize).draw(in: NSRect(origin: NSPoint(x: popX, y: popY), size: popSize))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+    }
+
+    /// Renders the real Settings window on the given tab at its natural compact size.
+    static func settingsImage(
+        tab: TallySettings.Tab,
+        dark: Bool = false,
+        theme: ColorTheme = .standard,
+        configure: (TallyWorkspace) -> Void = { _ in }
+    ) -> CGImage {
+        let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TALLY_MEDIA_WORK"]!).appending(path: UUID().uuidString)
+        let workspace = TallyWorkspace(root: root, defaults: MemoryDefaults(), showsMenuBarItem: false)
+        workspace.preferences.colorTheme = theme
+        configure(workspace)
+
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let window = FrontWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 500),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.colorSpace = .sRGB
+        window.title = TallySettings.windowTitle
+        let host = NSHostingController(rootView: TallySettings(workspace: workspace, initialTab: tab))
+        host.sceneBridgingOptions = [.toolbars, .title]
+        window.contentViewController = host
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: .now.addingTimeInterval(0.1))
+        host.view.layoutSubtreeIfNeeded()
+        window.setContentSize(host.view.fittingSize)
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: .now.addingTimeInterval(0.1))
+        host.view.layoutSubtreeIfNeeded()
+        return captureWindow(window)
+    }
+
+    private static func captureWindow(_ window: NSWindow, pointer: Pointer? = nil) -> CGImage {
+        let view = window.contentView!.superview!
         view.layoutSubtreeIfNeeded()
         let size = view.bounds.size
         let drawn = NSBitmapImageRep.canvas(size)
         view.cacheDisplay(in: view.bounds, to: drawn)
-        guard kind == .window else { return drawn.cgImage! }
 
         // The window server rounds the corners and adds the thin outline of a window on screen.
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -151,6 +260,12 @@ final class Stage {
     private static func find<V: NSView>(_ type: V.Type, in view: NSView) -> V? {
         if let match = view as? V { return match }
         for child in view.subviews { if let match = find(type, in: child) { return match } }
+        return nil
+    }
+
+    private static func findButton(in view: NSView, matching predicate: (NSButton) -> Bool) -> NSButton? {
+        if let button = view as? NSButton, predicate(button) { return button }
+        for child in view.subviews { if let match = findButton(in: child, matching: predicate) { return match } }
         return nil
     }
 }
@@ -196,9 +311,11 @@ private final class MemoryDefaults: UserDefaults {
     override func object(forKey key: String) -> Any? { values[key] }
     override func string(forKey key: String) -> String? { values[key] as? String }
     override func data(forKey key: String) -> Data? { values[key] as? Data }
+    override func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
     override func set(_ value: Any?, forKey key: String) { values[key] = value }
     override func set(_ value: Int, forKey key: String) { values[key] = value }
     override func set(_ value: Double, forKey key: String) { values[key] = value }
+    override func set(_ value: Bool, forKey key: String) { values[key] = value }
 }
 
 extension NSBitmapImageRep {

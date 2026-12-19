@@ -407,6 +407,75 @@ final class TallyEditorView: NSView {
         notice.show(message, near: convert(row, from: gutter), in: bounds)
     }
 
+    /// Scrolls the editor to `range`, selects it without splitting composed characters,
+    /// updates line numbers/results, and optionally flashes the native find indicator.
+    func revealRange(_ range: NSRange, showIndicator: Bool = true) {
+        layoutSubtreeIfNeeded()
+        let text = textView.string as NSString
+        let length = text.length
+        let clampedLocation = max(0, min(range.location, length))
+        let clampedEnd = max(clampedLocation, min(NSMaxRange(range), length))
+        var safeRange = NSRange(location: clampedLocation, length: clampedEnd - clampedLocation)
+        if safeRange.length > 0 {
+            safeRange = text.rangeOfComposedCharacterSequences(for: safeRange)
+        } else if safeRange.location < length {
+            safeRange.location = text.rangeOfComposedCharacterSequence(at: safeRange.location).location
+        }
+
+        if let layout = textView.layoutManager, let container = textView.textContainer {
+            let layoutEnd = min(length, NSMaxRange(safeRange) + 1)
+            if layoutEnd > 0 {
+                layout.ensureLayout(forCharacterRange: NSRange(location: 0, length: layoutEnd))
+            } else {
+                layout.ensureLayout(for: container)
+            }
+            textView.sizeToFit()
+        }
+
+        textView.setSelectedRange(safeRange)
+
+        let clip = scrollView.contentView
+        if safeRange.location == 0 && safeRange.length == 0 {
+            let top = clip.constrainBoundsRect(NSRect(origin: .zero, size: clip.bounds.size)).origin
+            clip.scroll(to: top)
+            scrollView.reflectScrolledClipView(clip)
+        } else {
+            if let rect = rangeRect(for: safeRange), !textView.visibleRect.contains(rect) {
+                var target = clip.bounds
+                target.origin.y = rect.midY - clip.bounds.height / 2
+                let constrained = clip.constrainBoundsRect(target)
+                clip.scroll(to: constrained.origin)
+                scrollView.reflectScrolledClipView(clip)
+            }
+            textView.scrollRangeToVisible(safeRange)
+        }
+
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+
+        if showIndicator && safeRange.length > 0 && window?.isVisible == true {
+            textView.showFindIndicator(for: safeRange)
+        }
+    }
+
+    private func rangeRect(for range: NSRange) -> NSRect? {
+        guard let layout = textView.layoutManager, let container = textView.textContainer else { return nil }
+        let length = textView.textStorage?.length ?? 0
+        let origin = textView.textContainerOrigin
+        if range.location >= length {
+            if layout.extraLineFragmentTextContainer != nil {
+                return layout.extraLineFragmentRect.offsetBy(dx: origin.x, dy: origin.y)
+            }
+            guard length > 0 else { return nil }
+            let glyph = layout.glyphIndexForCharacter(at: length - 1)
+            return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).offsetBy(dx: origin.x, dy: origin.y)
+        }
+        let charRange = range.length > 0 ? range : NSRange(location: range.location, length: 1)
+        let glyphs = layout.glyphRange(forCharacterRange: charRange, actualCharacterRange: nil)
+        guard glyphs.length > 0 else { return nil }
+        return layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
+    }
+
     func show(_ presentation: EditorPresentation) {
         // Even the same results must color the edited lines: new text has no color yet, and text whose
         // highlight the edit broke still has its old one.

@@ -6,6 +6,7 @@ import SwiftUI
 final class TallyEditorHost: NSHostingView<TallyEditor> {
     private var noteUndoManager: UndoManager?
     private var isSelected = false
+    private var pendingReveal: (range: NSRange, showIndicator: Bool)?
 
     override var undoManager: UndoManager? { noteUndoManager }
 
@@ -22,6 +23,11 @@ final class TallyEditorHost: NSHostingView<TallyEditor> {
     override func layout() {
         super.layout()
         editor?.allowsUndo = false
+        if pendingReveal != nil, isSelected, window != nil {
+            DispatchQueue.main.async { [weak self] in
+                self?.applyPendingRevealIfReady()
+            }
+        }
     }
 
     func useUndoManager(_ manager: UndoManager) {
@@ -31,17 +37,49 @@ final class TallyEditorHost: NSHostingView<TallyEditor> {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         focusIfSelected()
+        applyPendingRevealIfReady()
     }
 
     func setSelected(_ selected: Bool) {
-        guard isSelected != selected else { return }
+        guard isSelected != selected else {
+            if selected { applyPendingRevealIfReady() }
+            return
+        }
         isSelected = selected
-        if selected { focusIfSelected() }
+        if selected {
+            focusIfSelected()
+            applyPendingRevealIfReady()
+        } else {
+            pendingReveal = nil
+        }
     }
 
     private func focusIfSelected() {
         guard isSelected, let window else { return }
         // The representable may lay out its NSTextView after this view is attached.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, self.isSelected, let window, self.window === window, window.attachedSheet == nil else { return }
+            self.focusEditor()
+        }
+    }
+
+    func reveal(range: NSRange, showIndicator: Bool = true) {
+        pendingReveal = (range, showIndicator)
+        applyPendingRevealIfReady()
+    }
+
+    func clearPendingReveal() {
+        pendingReveal = nil
+    }
+
+    private func applyPendingRevealIfReady() {
+        guard let reveal = pendingReveal, isSelected, let window, window.attachedSheet == nil else { return }
+        layoutSubtreeIfNeeded()
+        guard let editorView = findEditorView(in: self), !editorView.bounds.isEmpty else { return }
+        pendingReveal = nil
+        editorView.revealRange(reveal.range, showIndicator: reveal.showIndicator)
+        focusEditor()
+        // A dismissing popover can briefly reclaim first responder after this turn; keep editor focused.
         DispatchQueue.main.async { [weak self, weak window] in
             guard let self, self.isSelected, let window, self.window === window, window.attachedSheet == nil else { return }
             self.focusEditor()
@@ -88,6 +126,7 @@ struct NoteEditor: NSViewRepresentable {
     let content: TallyEditor
     let text: String
     let isSelected: Bool
+    var onSelect: ((TallyEditorHost) -> Void)? = nil
 
     func makeNSView(context: Context) -> TallyEditorHost { host }
 
@@ -95,5 +134,6 @@ struct NoteEditor: NSViewRepresentable {
         view.rootView = content
         view.synchronize(text)
         view.setSelected(isSelected)
+        if isSelected { onSelect?(view) }
     }
 }

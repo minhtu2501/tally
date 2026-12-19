@@ -20,7 +20,7 @@ trap 'rm -rf -- "$work"' EXIT
 
 scenes=("$@")
 if [[ ${#scenes[@]} -eq 0 ]]; then
-    scenes=(hero trip reference prices themes quick-notepad)
+    scenes=(hero vietnamese search settings trip reference prices themes quick-notepad)
 fi
 
 sources() { find "$@" -name '*.swift' ! -name TallyApp.swift -print0; }
@@ -40,9 +40,9 @@ profile="(version 1)(allow default)(deny network-outbound (remote ip))
 mkdir "$work/notes"
 for scene in "${scenes[@]}"; do
     echo "==> $scene"
-    # Number formats follow the Region, so the Vietnamese note is drawn with a Vietnamese one.
+    # Number formats follow the Region, so Vietnamese notes are drawn with a Vietnamese one.
     region=en_US
-    [[ "$scene" == trip ]] && region=vi_VN
+    [[ "$scene" == trip || "$scene" == vietnamese ]] && region=vi_VN
     TZ=UTC TALLY_MEDIA_WORK="$work/notes" sandbox-exec -p "$profile" "$work/render" "$scene" "$output" \
         -AppleLocale "$region" -AppleLanguages "(en)" -AppleInterfaceStyle Light -NSTextInsertionPointBlinkPeriodOn 1000000
 done

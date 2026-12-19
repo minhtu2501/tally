@@ -102,18 +102,41 @@ final class TallyQuickPanelController: NSObject {
     }
 }
 
-private final class QuickPanel: NSPanel {
+final class QuickPanel: NSPanel {
     weak var workspace: TallyWorkspace?
 
     override var canBecomeKey: Bool { true }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if let workspace, !workspace.isRecordingShortcut {
+            if flags == [.command, .shift], key == "f" {
+                workspace.showSearch()
+                return true
+            }
+            if flags == [.command, .shift], key == "c" {
+                workspace.copyCurrentNote(format: .plainText)
+                return true
+            }
+            if flags == [.command, .shift, .option], key == "c" {
+                workspace.copyCurrentNote(format: .markdown)
+                return true
+            }
+            if flags == [.command, .shift], key == "e" {
+                workspace.exportCurrentNote(format: .plainText)
+                return true
+            }
+            if flags == [.command, .shift, .option], key == "e" {
+                workspace.exportCurrentNote(format: .markdown)
+                return true
+            }
+        }
         guard flags == .command || flags == [.command, .shift],
               let editor = firstResponder as? NSTextView else {
             return super.performKeyEquivalent(with: event)
         }
-        switch (event.charactersIgnoringModifiers?.lowercased(), flags.contains(.shift)) {
+        switch (key, flags.contains(.shift)) {
         case ("z", false): workspace?.undo()
         case ("z", true): workspace?.redo()
         case ("a", false): editor.selectAll(nil)
@@ -168,6 +191,11 @@ struct QuickNotepadView: View {
                 .accessibilityLabel("Open Full Window")
                 .help("Open Full Window")
                 Menu {
+                    Button("Search All Notepads…") { workspace.showSearch() }
+                    Menu("Copy or Export") {
+                        NoteExportMenuItems(workspace: workspace)
+                    }
+                    .disabled(!workspace.canExportCurrentNote)
                     Button("Insert Default Currency") { workspace.insertCurrency() }
                     Button("Settings…") { workspace.showSettings() }
                     Divider()
@@ -205,6 +233,9 @@ struct QuickNotepadView: View {
                     if let error = workspace.library.saveError {
                         Button("Retry Save", systemImage: "exclamationmark.triangle") { workspace.library.retrySaves() }
                             .help(error)
+                    } else if let status = workspace.exportStatus {
+                        Label(status.message, systemImage: status.symbol)
+                            .lineLimit(1)
                     } else if workspace.library.selected != nil {
                         Label("Saved on this Mac", systemImage: "checkmark.circle")
                     }

@@ -37,6 +37,9 @@ public struct TallyEvaluator: Evaluator {
             } catch let empty as EmptyResult {
                 isText = parsed.isHeadingWithoutResult
                 if !isText { emptyReason = empty.reason }
+            } catch is FallbackToText {
+                kind = .comment
+                isText = true
             }
             var succeeded = false
             if case .value = kind { succeeded = true }
@@ -64,6 +67,9 @@ public struct TallyEvaluator: Evaluator {
 private struct EmptyResult: Error {
     let reason: String
 }
+
+/// Demotes a parsed finance candidate with an undefined bare word to plain note text.
+private struct FallbackToText: Error {}
 
 private struct EvaluationPass {
     private enum ArithmeticError: Error {
@@ -126,6 +132,8 @@ private struct EvaluationPass {
             throw CancellationError()
         } catch let empty as EmptyResult {
             throw empty
+        } catch is FallbackToText {
+            throw FallbackToText()
         } catch {
             return .error(diagnostic(for: error, range: lineRange))
         }
@@ -139,6 +147,8 @@ private struct EvaluationPass {
             throw CancellationError()
         } catch let empty as EmptyResult {
             throw empty
+        } catch is FallbackToText {
+            throw FallbackToText()
         } catch {
             throw diagnostic(for: error, range: expression.range)
         }
@@ -207,7 +217,80 @@ private struct EvaluationPass {
         case .tagTotal(let aggregation, let tag):
             guard let lines = tagged[tag] else { throw EmptyResult(reason: "No lines above are tagged #\(tag).") }
             return try aggregate(aggregation, of: lines)
+        case .finance(let operation, let principalExpr, let rateExpr, let termExpr, let termUnit):
+            return try evaluateFinance(
+                operation,
+                principal: principalExpr,
+                annualRate: rateExpr,
+                term: termExpr,
+                termUnit: termUnit,
+                range: expression.range
+            )
         }
+    }
+
+    private func evaluateFinance(
+        _ operation: FinanceOperation,
+        principal principalExpr: Expression,
+        annualRate rateExpr: Expression,
+        term termExpr: Expression,
+        termUnit: FinanceTermUnit,
+        range: SourceRange
+    ) throws -> Value {
+        if case .variable(let name) = principalExpr.kind,
+           variables[name] == nil,
+           !assignedNames.contains(name),
+           LineReference.target(of: name) == nil {
+            throw FallbackToText()
+        }
+
+        let principalValue = try evaluate(principalExpr)
+        let principalAmount: Decimal
+        let currencyCode: String?
+        switch principalValue {
+        case .number(let amount):
+            principalAmount = amount
+            currencyCode = nil
+        case .money(let amount, let code):
+            principalAmount = amount
+            currencyCode = code
+        default:
+            throw Diagnostic(message: "Principal must be a number or money amount", range: principalExpr.range)
+        }
+
+        let rateValue = try evaluate(rateExpr)
+        guard case .percentage(let annualRate) = rateValue else {
+            throw Diagnostic(message: "Expected a percentage for the interest rate", range: rateExpr.range)
+        }
+
+        let termValue = try evaluate(termExpr)
+        guard case .number(let termAmount) = termValue else {
+            throw Diagnostic(message: "Expected a number for the term", range: termExpr.range)
+        }
+        let months = try FinanceCalculator.wholeMonths(from: termAmount, unit: termUnit, range: termExpr.range)
+
+        let computed: Decimal
+        switch operation {
+        case .monthlyLoanPayment:
+            computed = try FinanceCalculator.monthlyLoanPayment(
+                principal: principalAmount,
+                annualRate: annualRate,
+                months: months,
+                principalRange: principalExpr.range,
+                rateRange: rateExpr.range,
+                expressionRange: range
+            )
+        case .simpleInterest:
+            computed = try FinanceCalculator.simpleInterest(
+                principal: principalAmount,
+                annualRate: annualRate,
+                months: months,
+                principalRange: principalExpr.range,
+                rateRange: rateExpr.range,
+                expressionRange: range
+            )
+        }
+        return currencyCode.map { .money(computed, currencyCode: $0) } ?? .number(computed)
     }
 
     private func combine(_ operation: BinaryOperator, _ left: Value, _ right: Value) throws -> Value {

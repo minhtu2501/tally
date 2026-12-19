@@ -107,6 +107,14 @@ public struct Expression: Equatable, Sendable {
         case conversion(Expression, to: ConversionTarget)
         /// `#tag total`: aggregates the tagged lines above. `tag` is a `TagName` key.
         case tagTotal(Aggregation, tag: String)
+        /// Vietnamese loan installment (`vay ...`, `trả góp ...`) or simple interest (`lãi đơn ...`).
+        case finance(
+            FinanceOperation,
+            principal: Expression,
+            annualRate: Expression,
+            term: Expression,
+            termUnit: FinanceTermUnit
+        )
     }
 
     public let kind: Kind
@@ -146,4 +154,15 @@ public enum DateExpression: Equatable, Sendable {
     case now, today, tomorrow, yesterday
     /// The original date text and an optional explicit zone for date resolution.
     case literal(String, timeZone: String?)
+}
+
+public enum FinanceOperation: Equatable, Sendable {
+    /// Fixed equal end-of-month installment covering principal and interest.
+    case monthlyLoanPayment
+    /// Standalone simple interest over the term (`P * r * n / 12`).
+    case simpleInterest
+}
+
+public enum FinanceTermUnit: Equatable, Sendable {
+    case months, years
 }
