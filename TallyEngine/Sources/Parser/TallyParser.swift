@@ -29,14 +29,14 @@ public struct TallyParser: Parser {
         var lexer = ParserLexer(line.text, separators: separators)
         let (lexemes, diagnostic) = lexer.scan()
         let tags = Self.tags(in: lexemes)
-        var parser = LineExpressionParser(lexemes: lexemes)
+        var parser = LineExpressionParser(lexemes: lexemes, separators: separators)
         let kind: ParsedLine.Kind
         do {
             if let diagnostic { throw diagnostic }
             kind = try parser.parseLine()
         } catch {
             if !tags.isEmpty, !parser.hasEquation, parser.assignedName == nil {
-                var trailing = LineExpressionParser(lexemes: lexemes)
+                var trailing = LineExpressionParser(lexemes: lexemes, separators: separators)
                 if let amount = try? trailing.parseTrailingAmount() {
                     return ParsedLine(kind: amount, tokens: trailing.tokens, fallsBackToText: true,
                                       textTokens: Self.textTokens(lexemes), tags: tags,
@@ -68,7 +68,7 @@ public struct TallyParser: Parser {
         guard text.utf8.contains(UInt8(ascii: "#")) else { return nil }
         var lexer = ParserLexer(text, separators: separators, readsTagTotals: true)
         let (lexemes, diagnostic) = lexer.scan()
-        var parser = LineExpressionParser(lexemes: lexemes, readsTagTotals: true)
+        var parser = LineExpressionParser(lexemes: lexemes, separators: separators, readsTagTotals: true)
         guard diagnostic == nil, let kind = try? parser.parseLine(), parser.usesTagTotal, !parser.hasEquation else { return nil }
 
         var isMath = true

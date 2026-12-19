@@ -266,8 +266,8 @@ final class InterestAndLoanPaymentTests: XCTestCase {
             "lãi đơn giản 6% 1 năm",
             "vay 500tr lãi rẻ 20 năm",
             "vay 500tr lãi 9% 20 năm ở ngân hàng ACB",
-            "Tạm ứng: 150tr",
-            "150tr",
+            "Tạm ứng: 50.000đ",
+            "50.000đ",
             "Tiền điện: 1tr850 + 2tr400 + 350K + 150K = 4tr750",
             // Equation lines
             "vay 500tr lãi 9% 20 năm = 4,5tr",
@@ -478,7 +478,7 @@ final class InterestAndLoanPaymentTests: XCTestCase {
             if case .value(.money(_, "VND")) = results[base + 1].kind {} else { XCTFail("Block \(block) line 1") }
             if case .value(.money(_, "VND")) = results[base + 2].kind {} else { XCTFail("Block \(block) line 2") }
             XCTAssertEqual(results[base + 3].kind, .comment)
-            XCTAssertEqual(results[base + 4].kind, .comment)
+            XCTAssertEqual(results[base + 4].kind, .value(.number(150_000_000)))
         }
         // 500 mixed finance lines should finish well under 0.5 seconds
         XCTAssertLessThan(elapsed, 0.5)

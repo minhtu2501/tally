@@ -62,7 +62,7 @@ struct AppVersion: Comparable, Hashable, Codable, Sendable, CustomStringConverti
     }
 }
 
-/// Validated Tally release parsed from GitHub's latest release response.
+/// Validated Tally release resolved from GitHub's latest release redirect.
 struct AppUpdateRelease: Equatable, Sendable {
     let version: AppVersion
     let tagName: String
@@ -71,109 +71,22 @@ struct AppUpdateRelease: Equatable, Sendable {
     let checksumURL: URL
     let dmgFileName: String
     let checksumFileName: String
-}
 
-enum AppUpdatePayloadError: LocalizedError, Equatable, Sendable {
-    case invalidJSON
-    case draftRelease
-    case prerelease
-    case invalidVersion(String)
-    case invalidReleasePageURL
-    case missingDMGAsset(expectedName: String)
-    case missingChecksumAsset(expectedName: String)
-    case insecureAssetURL
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidJSON:
-            "GitHub returned an unexpected release response."
-        case .draftRelease:
-            "The latest GitHub entry is an unpublished draft."
-        case .prerelease:
-            "Only prerelease builds are currently published."
-        case .invalidVersion(let tag):
-            "Couldn’t read the release version from “\(tag)”."
-        case .invalidReleasePageURL:
-            "The release page URL from GitHub isn’t valid."
-        case .missingDMGAsset(let expectedName):
-            "The release doesn’t include \(expectedName)."
-        case .missingChecksumAsset(let expectedName):
-            "The release doesn’t include \(expectedName)."
-        case .insecureAssetURL:
-            "The release download URL must use HTTPS."
-        }
-    }
-}
-
-enum ReleasePayloadParser {
-    private struct GitHubReleaseDTO: Decodable {
-        struct AssetDTO: Decodable {
-            let name: String
-            let browserDownloadURL: String
-
-            private enum CodingKeys: String, CodingKey {
-                case name
-                case browserDownloadURL = "browser_download_url"
-            }
-        }
-
-        let tagName: String
-        let htmlURL: String
-        let draft: Bool
-        let prerelease: Bool
-        let assets: [AssetDTO]
-
-        private enum CodingKeys: String, CodingKey {
-            case tagName = "tag_name"
-            case htmlURL = "html_url"
-            case draft
-            case prerelease
-            case assets
-        }
-    }
-
-    static func parse(_ data: Data) throws -> AppUpdateRelease {
-        let dto: GitHubReleaseDTO
-        do {
-            dto = try JSONDecoder().decode(GitHubReleaseDTO.self, from: data)
-        } catch {
-            throw AppUpdatePayloadError.invalidJSON
-        }
-
-        if dto.draft { throw AppUpdatePayloadError.draftRelease }
-        if dto.prerelease { throw AppUpdatePayloadError.prerelease }
-
-        guard let version = AppVersion(dto.tagName) else {
-            throw AppUpdatePayloadError.invalidVersion(dto.tagName)
-        }
-
-        guard let releasePageURL = httpsURL(dto.htmlURL) else {
-            throw AppUpdatePayloadError.invalidReleasePageURL
-        }
-
-        let expectedDMGName = "Tally-\(version.string).dmg"
-        let expectedChecksumName = "\(expectedDMGName).sha256"
-
-        guard let dmgAsset = dto.assets.first(where: { $0.name == expectedDMGName }) else {
-            throw AppUpdatePayloadError.missingDMGAsset(expectedName: expectedDMGName)
-        }
-        guard let checksumAsset = dto.assets.first(where: { $0.name == expectedChecksumName }) else {
-            throw AppUpdatePayloadError.missingChecksumAsset(expectedName: expectedChecksumName)
-        }
-
-        guard let dmgURL = httpsURL(dmgAsset.browserDownloadURL),
-              let checksumURL = httpsURL(checksumAsset.browserDownloadURL) else {
-            throw AppUpdatePayloadError.insecureAssetURL
-        }
-
+    /// Builds a release and its canonical GitHub asset URLs from a validated version,
+    /// matching `install.sh`.
+    static func githubRelease(version: AppVersion) -> AppUpdateRelease {
+        let tagName = "v\(version.string)"
+        let dmgFileName = "Tally-\(version.string).dmg"
+        let checksumFileName = "\(dmgFileName).sha256"
+        let base = "https://\(AppUpdateConfiguration.repositoryHost)\(AppUpdateConfiguration.repositoryPath)/releases"
         return AppUpdateRelease(
             version: version,
-            tagName: dto.tagName,
-            releasePageURL: releasePageURL,
-            dmgURL: dmgURL,
-            checksumURL: checksumURL,
-            dmgFileName: expectedDMGName,
-            checksumFileName: expectedChecksumName
+            tagName: tagName,
+            releasePageURL: URL(string: "\(base)/tag/\(tagName)")!,
+            dmgURL: URL(string: "\(base)/download/\(tagName)/\(dmgFileName)")!,
+            checksumURL: URL(string: "\(base)/download/\(tagName)/\(checksumFileName)")!,
+            dmgFileName: dmgFileName,
+            checksumFileName: checksumFileName
         )
     }
 
@@ -191,13 +104,60 @@ enum ReleasePayloadParser {
         }
         return nil
     }
+}
 
-    private static func httpsURL(_ string: String) -> URL? {
-        guard let url = URL(string: string),
-              url.scheme?.lowercased() == "https",
-              url.host != nil else {
-            return nil
+/// Validates the `Location` header returned by `https://github.com/minhtu2501/tally/releases/latest`.
+enum GitHubReleaseRedirectParser {
+    static func parse(location: String?) throws -> AppUpdateRelease {
+        guard let raw = location?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let components = URLComponents(string: raw),
+              let scheme = components.scheme?.lowercased() else {
+            throw AppUpdateCheckError.invalidRedirect
         }
-        return url
+
+        guard scheme == "https" else {
+            throw AppUpdateCheckError.insecureRedirect
+        }
+
+        guard let host = components.host?.lowercased(),
+              host == AppUpdateConfiguration.repositoryHost,
+              components.port == nil,
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil else {
+            throw AppUpdateCheckError.invalidRedirect
+        }
+
+        let path = components.percentEncodedPath
+        let releasesPath = "\(AppUpdateConfiguration.repositoryPath)/releases"
+        if path == releasesPath || path == "\(releasesPath)/" {
+            throw AppUpdateCheckError.noPublishedRelease
+        }
+
+        let tagPrefix = "\(releasesPath)/tag/"
+        guard path.hasPrefix(tagPrefix) else {
+            throw AppUpdateCheckError.invalidRedirect
+        }
+
+        let tag = String(path.dropFirst(tagPrefix.count))
+        guard !tag.isEmpty, !tag.contains("/") else {
+            throw AppUpdateCheckError.invalidRedirect
+        }
+
+        guard tag.hasPrefix("v") else {
+            throw AppUpdateCheckError.invalidVersion(tag)
+        }
+
+        let rawVersion = String(tag.dropFirst())
+        guard !rawVersion.hasPrefix("v"),
+              !rawVersion.hasPrefix("V"),
+              let version = AppVersion(rawVersion),
+              version.string == rawVersion else {
+            throw AppUpdateCheckError.invalidVersion(tag)
+        }
+
+        return AppUpdateRelease.githubRelease(version: version)
     }
 }

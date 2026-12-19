@@ -30,7 +30,7 @@ It downloads the latest release, checks its SHA-256, puts Tally in your Applicat
 - **Cryptocurrency prices**: `0.5 BTC to VND`, `BTC to USD`, `1000000 VND to ETH` for about 50 coins.
 - **Stock prices**: `$FPT`, `100 $FPT`, `10 $AAPL to VND` for Vietnamese and US tickers.
 - **Dates and time zones**: `time in Tokyo`, `PST to ICT`, `today + 3 weeks`.
-- **Notes in your own language**: decimal commas, `x` for multiply, `K`/`M` scales, labels, Vietnamese loans, savings, and compound interest (`vay 500tr lãi 9% 20 năm`, `tổng lãi vay`, `gửi 200tr 6% 3 năm`, `lãi kép`, `góp 5tr/tháng 8% 10 năm`, `lãi đơn`), and plain sentences never show errors. See [docs/vietnamese-notes.md](docs/vietnamese-notes.md).
+- **Notes in your own language**: decimal commas, `x` for multiply, `K`/`M` and Vietnamese amount shorthand (`1tr2`, `2 triệu rưỡi`, `1 tỷ 2`, `18 củ`, `500 cành`), labels, Vietnamese loans, savings, and compound interest (`vay 500tr lãi 9% 20 năm`, `tổng lãi vay`, `gửi 200tr 6% 3 năm`, `lãi kép`, `góp 5tr/tháng 8% 10 năm`, `lãi đơn`). Mix calculations with prose in the same note. See [Vietnamese note conventions](docs/vietnamese-notes.md).
 - **Light, dark, or system appearance** with five color themes, and a draggable divider between calculations and results.
 - **Menu bar quick notepad** and an optional global shortcut for the full window.
 - **Several notepads**: autosaved locally as JSON, with search across all notepad titles and lines (**⇧⌘F**), plus optional daily backups to a folder you choose (such as iCloud Drive or Dropbox) and safe copy-restore.
@@ -117,7 +117,7 @@ A tag is `#` and a letter, then letters, digits, `_`, or `-`. Put one or more af
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/vietnamese-notes-dark.png">
-  <img src="docs/media/vietnamese-notes-light.png" width="760" alt="A Tally window in Vietnamese number format showing a monthly loan payment (vay 500tr lãi 9% 20 năm → 4.498.629,78 ₫), total loan interest (tổng lãi vay 500tr 9% 20 năm → 579.671.147,02 ₫), zero-interest installment (trả góp 24tr 0% 12 tháng → 2.000.000 ₫), simple interest (lãi đơn 100tr 6% 6 tháng → 3.000.000 ₫), savings (gửi 200tr 6% 3 năm → 238.203.200 ₫), compound interest (lãi kép 100tr 6% 3 năm → 19.101.600 ₫), regular monthly saving (góp 5tr/tháng 8% 10 năm → 914.730.175,91 ₫), x to multiply, K scales, labels, and a plain Vietnamese sentence with no error.">
+  <img src="docs/media/vietnamese-notes-light.png" width="760" alt="A Vietnamese financial plan with seven loan, interest, and savings examples, followed by 1tr2 / 5 - 10% (216.000), 2 triệu rưỡi + 300K (2.800.000), 18 củ + 2 củ - 4 củ rưỡi (15.500.000), 1 tỷ 2 * 30% (360.000.000), and Tạm ứng: 150tr (150.000.000).">
 </picture>
 
 Tally reads numbers the way your Mac writes them. With **Number Format** set to **System** (in **Settings → Editor**), a Vietnamese or German Region reads `4,8` as 4.8 and `280.000` as 280000. An English Region keeps `1,234.5`. Results use the same separators. They show at most two decimals for money and other numbers, or three significant digits below one, within **Maximum Decimal Places**.
@@ -125,22 +125,29 @@ Tally reads numbers the way your Mac writes them. With **Number Format** set to 
 ```text
 cafe = 40 x 25500 vnd                // x multiplies; shows 1.020.000 ₫
 250K + 640K                          // K, k and M scale a number: 890.000
-vay 500tr lãi 9% 20 năm              // fixed monthly payment: 4.498.629,78 ₫
+1tr2 / 5 - 10%                       // Vietnamese shorthand scales: 216.000
+2 triệu rưỡi + 300K                  // rưỡi adds half of the unit: 2.800.000
+18 củ + 2 củ - 4 củ rưỡi             // củ = million, cành = thousand: 15.500.000
+500 cành + 350 cành                  // 850.000
+1 tỷ 2 * 30%                         // trailing digits and additive forms: 360.000.000
+vay 1 tỷ 2 lãi 9% 20 năm             // fixed monthly payment: 10.796.711,47 ₫
 trả góp 24tr 0% 12 tháng             // zero-interest installment: 2.000.000 ₫
 tổng lãi vay 500tr 9% 20 năm         // total loan interest: 579.671.147,02 ₫
 tổng trả vay 500tr 9% 20 năm         // total loan repaid: 1.079.671.147,02 ₫
 lãi đơn 100tr 6% 6 tháng             // standalone simple interest: 3.000.000 ₫
-gửi 200tr 6% 3 năm                   // savings final balance: 238.203.200 ₫
+gửi 2 triệu rưỡi 6% 1 năm            // savings final balance: 2.650.000 ₫
 gửi 200tr 6% 3 năm kỳ hạn 6 tháng    // compounded every 6 months: 238.810.459,31 ₫
 lãi kép 100tr 6% 3 năm               // standalone compound interest: 19.101.600 ₫
 góp 5tr/tháng 8% 10 năm              // regular monthly saving: 914.730.175,91 ₫
 Tiền điện: 350K + 150K = 500K        // a written-out "a + b = c" is note text
 chi = 3,2(sieuthi) + 5(xangxe)       // words in parentheses after a value are labels
-Tạm ứng: 2500000                     // text before the first ":" is a label
+Tạm ứng: 150tr                       // text before the first ":" is a label: 150.000.000
 Mình gửi bạn chi tiết bảng tổng hợp nhé:
 ```
 
-Sentences, headings, and labelled lines that don't calculate, such as `Tạm ứng: 150tr` or `Gửi mẹ: 2tr`, show no result and no error. For explicit Vietnamese finance phrases (`vay`, `trả góp`, `tổng lãi vay`/`tổng trả vay`, `lãi đơn`, `lãi kép`, `gửi`/`gửi tiết kiệm`/`tiết kiệm`, and monthly saving `góp`/`tiết kiệm` with `/tháng` or `mỗi tháng`), `tr`/`triệu` and `tỷ`/`tỉ` mean million and billion VND (while explicit currencies such as `USD` or `EUR` are preserved). Loans assume a fixed annual nominal rate, equal end-of-month payments over a whole number of months, zero remaining balance, and no fees (`P·i / (1 − (1 + i)⁻ⁿ)`, or `P / n` at `0%`), with `tổng lãi vay` and `tổng trả vay` derived from that payment at full precision. `lãi đơn` returns `P·r·n / 12`. Savings (`gửi`, `tiết kiệm`) and `lãi kép` compound annually with simple interest for remaining months (or every `N` months with `kỳ hạn N tháng` when `N` divides the term). Regular monthly saving compounds end-of-month deposits monthly (`PMT·((1 + i)ⁿ − 1) / i`, or `PMT·n` at `0%`). Results keep full unrounded precision for `lineN`, `prev`, totals, currency conversions, and export. See [docs/vietnamese-notes.md](docs/vietnamese-notes.md) for all supported variations and limits.
+In ordinary expressions, Vietnamese amount scales work glued or spaced, accented or unaccented: `nghìn`/`ngàn`/`cành` (×1.000), `tr`/`triệu`/`củ` (×1.000.000), and `tỷ`/`tỉ` (×1.000.000.000), along with trailing-digit shorthand (`1tr2`, `1tr25`, `1tr250`, `1 tỷ 2`, `2 tỷ 35`), `rưỡi` (`2 triệu rưỡi`, `1 tỷ rưỡi`), and decreasing additive forms (`1 tỷ 200 triệu`, `2tr 500K`). Like `K` and `M`, they are unitless scales in ordinary calculations and attach any explicit currency (`2tr vnd`, `1tr2 USD`). A labelled calculation such as `Tạm ứng: 150tr` now returns `150.000.000` and contributes to section totals. Ordinary Vietnamese phrases where a noun follows (`2 củ cà rốt 15K #an`, `3 cành hoa 50K`, `mua 2 củ khoai`, `1 triệu người`, `hơn 2 tỷ dân`), sentences, headings, and labelled lines that don't calculate stay plain text with no result and no error.
+
+For explicit Vietnamese finance phrases (`vay`, `trả góp`, `tổng lãi vay`/`tổng trả vay`, `lãi đơn`, `lãi kép`, `gửi`/`gửi tiết kiệm`/`tiết kiệm`, and monthly saving `góp`/`tiết kiệm` with `/tháng` or `mỗi tháng`), those Vietnamese amount scales default to VND (while explicit currencies such as `USD` or `EUR` are preserved). Loans assume a fixed annual nominal rate, equal end-of-month payments over a whole number of months, zero remaining balance, and no fees (`P·i / (1 − (1 + i)⁻ⁿ)`, or `P / n` at `0%`), with `tổng lãi vay` and `tổng trả vay` derived from that payment at full precision. `lãi đơn` returns `P·r·n / 12`. Savings (`gửi`, `tiết kiệm`) and `lãi kép` compound annually with simple interest for remaining months (or every `N` months with `kỳ hạn N tháng` when `N` divides the term). Regular monthly saving compounds end-of-month deposits monthly (`PMT·((1 + i)ⁿ − 1) / i`, or `PMT·n` at `0%`). Results keep full unrounded precision for `lineN`, `prev`, totals, currency conversions, and export. See [docs/vietnamese-notes.md](docs/vietnamese-notes.md) for all supported variations and limits.
 
 Dong amounts show with `₫` (`1.020.000 ₫`); type `vnd`, `VND`, or `₫` (`50.000₫`, `₫50.000`). Other currencies show their ISO code. `K`, `k`, and `M` after a number mean thousand and million, glued or spaced (`640K`, `640 K`, `2 M`); write Kelvin as `300 kelvin`, `300 °K`, or convert `to K`. A line with an `=` that isn't a `name = value` assignment, such as `3 + 4 = 7`, is note text: Tally doesn't check it and never marks it as an error.
 
@@ -275,7 +282,7 @@ total  →  96 USD
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/update-available-dark.png">
-  <img src="docs/media/update-available-light.png" width="760" alt="A Tally window with the accented outline arrow update indicator in the toolbar and its popover open beneath it, showing a sample newer version (Tally 1.5.0 is available, You have 1.4.0, What's New) with Skip This Version and Update Now buttons.">
+  <img src="docs/media/update-available-light.png" width="760" alt="A Tally window with the accented outline arrow update indicator in the toolbar and its popover open beneath it, showing a sample newer version (Tally 1.5.0 is available, You have 1.4.1, What's New) with Skip This Version and Update Now buttons.">
 </picture>
 
 Tally checks GitHub Releases for a newer stable version at launch and at most once every 24 hours while running. You can turn this off in **Settings → Updates** (**Automatically check for updates**, on by default), see the current version and last check time, or check on demand with **Check Now**, **Tally → Check for Updates…**, or **… → Check for Updates…** in the quick notepad. Installing is never automatic.
@@ -283,7 +290,7 @@ Tally checks GitHub Releases for a newer stable version at launch and at most on
 - When a newer release is out, Tally shows it quietly in **Settings → Updates**, in the quick notepad's **…** menu, and with an accented outline arrow button in the window toolbar (never a modal on launch). Choose **Update Now**, open **What’s New** for the release page, or choose **Skip This Version** (a skipped version stays hidden on automatic checks until a newer release ships, and still appears if you check manually).
 - **Update Now** downloads `Tally-<version>.dmg` and its `.sha256` file from GitHub, checks the SHA-256 hash, mounts the DMG read-only, verifies the bundle identifier (`io.github.minhtu2501.tally`), version, and `codesign --verify --deep --strict`, swaps Tally in place while keeping your old copy until the replacement succeeds, unmounts and cleans up temporary files, and relaunches. Your notepads and settings are untouched.
 - If Tally can't replace itself in place (for example, if its folder isn't writable, macOS translocated the app, or you opened it directly from a DMG), Tally explains why and offers **Open Download Page** instead. It never asks for an administrator password.
-- Checks contact GitHub (`api.github.com`) using a plain `GET` request with a generic `User-Agent`, no cookies, and no identifiers. Failed automatic checks stay silent; manual checks always report whether you are up to date or why the check failed.
+- Checks send a plain `GET` to `github.com/minhtu2501/tally/releases/latest` and read the redirect to identify the latest release. Tally sends a generic `User-Agent` without cookies or identifiers. Failed automatic checks stay silent. A manual check shows the result, including when Tally is up to date or the check failed.
 
 ## Currency rates offline
 
@@ -319,7 +326,7 @@ Your notes stay on this Mac. Tally contacts these services:
 | `api.coingecko.com` | While the open note uses a coin | The full list of coins above, whichever one you use |
 | `query1.finance.yahoo.com` | While the open note uses a HOSE or US ticker, or one Tally doesn't know, typed with `$` | Those tickers, one request each |
 | `api-finfo.vndirect.com.vn` | While the open note uses a ticker on the HNX and UPCoM list, typed with `$` | Those tickers, one request each |
-| `api.github.com` (and GitHub release downloads when you click **Update Now**) | At launch and at most once every 24 hours while running when **Automatically check for updates** is on, or when you check manually | A plain `GET` for the latest release metadata (and, on **Update Now**, the release DMG and `.sha256`) |
+| `github.com` (and GitHub release downloads when you click **Update Now**) | At launch and at most once every 24 hours while running when **Automatically check for updates** is on, or when you check manually | A plain `GET` to `/minhtu2501/tally/releases/latest` to read its redirect. **Update Now** requests the release DMG and `.sha256`. |
 
 No request contains amounts, an identifier, or any note text other than those tickers. Tally sends no cookies and replaces the default User-Agent, which would name your macOS version, with a generic one. As with any request, the server sees your IP address.
 

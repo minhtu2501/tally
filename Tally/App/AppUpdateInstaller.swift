@@ -2,7 +2,9 @@ import CryptoKit
 import Foundation
 
 enum AppUpdateConfiguration {
-    static let latestReleaseURL = URL(string: "https://api.github.com/repos/minhtu2501/tally/releases/latest")!
+    static let repositoryHost = "github.com"
+    static let repositoryPath = "/minhtu2501/tally"
+    static let latestReleaseURL = URL(string: "https://github.com/minhtu2501/tally/releases/latest")!
     static let releasesPageURL = URL(string: "https://github.com/minhtu2501/tally/releases")!
     static let expectedBundleIdentifier = "io.github.minhtu2501.tally"
     static let expectedAppName = "Tally.app"
@@ -12,24 +14,27 @@ enum AppUpdateConfiguration {
 
 enum AppUpdateCheckError: LocalizedError, Equatable, Sendable {
     case offline
-    case rateLimited
     case noPublishedRelease
+    case insecureRedirect
+    case invalidRedirect
+    case invalidVersion(String)
     case httpStatus(Int)
-    case payload(AppUpdatePayloadError)
     case network(String)
 
     var errorDescription: String? {
         switch self {
         case .offline:
             "Couldn’t reach GitHub. Check your internet connection and try again."
-        case .rateLimited:
-            "GitHub is limiting update checks right now. Try again later."
         case .noPublishedRelease:
             "No published Tally release was found on GitHub."
+        case .insecureRedirect:
+            "GitHub redirected the update check to an insecure address."
+        case .invalidRedirect:
+            "GitHub returned an unexpected release redirect."
+        case .invalidVersion(let tag):
+            "Couldn’t read the release version from “\(tag)”."
         case .httpStatus(let code):
             "GitHub answered with status \(code)."
-        case .payload(let error):
-            error.localizedDescription
         case .network(let message):
             message
         }
@@ -85,6 +90,7 @@ enum AppUpdateInstallError: LocalizedError, Equatable, Sendable {
     case cannotSelfReplace(SelfReplaceEligibility)
     case unsavedNotes
     case insecureRedirect
+    case missingAsset(fileName: String)
     case downloadFailed(String)
     case invalidChecksumFile
     case checksumMismatch(expected: String, actual: String)
@@ -108,6 +114,8 @@ enum AppUpdateInstallError: LocalizedError, Equatable, Sendable {
             "Some notepads have unsaved changes. Save your notepads before updating Tally."
         case .insecureRedirect:
             "The update download tried to redirect to an insecure address."
+        case .missingAsset(let fileName):
+            "The release doesn’t include \(fileName). Your current copy of Tally wasn’t changed."
         case .downloadFailed(let message):
             "Couldn’t download the update. \(message)"
         case .invalidChecksumFile:
@@ -163,7 +171,8 @@ protocol UpdateDownloadClient: Sendable {
     ) async throws
 }
 
-/// Plain GET client for GitHub's latest release API. Sends no cookies and only a generic User-Agent.
+/// Plain GET client for GitHub's latest release redirect. Does not follow redirects,
+/// sends no cookies, and uses only a generic User-Agent.
 struct GitHubReleaseSource: UpdateReleaseSource {
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
@@ -183,18 +192,18 @@ struct GitHubReleaseSource: UpdateReleaseSource {
         request.httpMethod = "GET"
         request.httpShouldHandleCookies = false
         request.setValue(AppUpdateConfiguration.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("en", forHTTPHeaderField: "Accept-Language")
-        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         return request
     }
 
     func fetchLatestRelease() async throws -> AppUpdateRelease {
+        guard releaseURL.scheme?.lowercased() == "https" else {
+            throw AppUpdateCheckError.insecureRedirect
+        }
         let request = Self.makeRequest(url: releaseURL)
-        let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await transport(request)
+            (_, response) = try await transport(request)
         } catch let error as URLError {
             switch error.code {
             case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .timedOut:
@@ -211,30 +220,21 @@ struct GitHubReleaseSource: UpdateReleaseSource {
         }
 
         switch http.statusCode {
+        case 301, 302, 303, 307, 308:
+            return try GitHubReleaseRedirectParser.parse(location: http.value(forHTTPHeaderField: "Location"))
         case 200..<300:
-            break
-        case 404:
             throw AppUpdateCheckError.noPublishedRelease
-        case 429:
-            throw AppUpdateCheckError.rateLimited
-        case 403 where http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0":
-            throw AppUpdateCheckError.rateLimited
         default:
             throw AppUpdateCheckError.httpStatus(http.statusCode)
-        }
-
-        do {
-            return try ReleasePayloadParser.parse(data)
-        } catch let error as AppUpdatePayloadError {
-            throw AppUpdateCheckError.payload(error)
         }
     }
 
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
+        configuration.httpCookieAcceptPolicy = .never
         configuration.urlCache = nil
-        return URLSession(configuration: configuration, delegate: HTTPSOnlyRedirectDelegate(), delegateQueue: nil)
+        return URLSession(configuration: configuration, delegate: NoRedirectDelegate(), delegateQueue: nil)
     }()
 
     static func liveTransport(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -242,8 +242,28 @@ struct GitHubReleaseSource: UpdateReleaseSource {
     }
 }
 
+/// Stops at the first HTTP redirect so the caller can validate the `Location` header directly.
+private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 /// Refuses any HTTP redirect that downgrades away from HTTPS.
-private final class HTTPSOnlyRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+private final class HTTPSOnlyRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var rejectedInsecureRedirect = false
+
+    var wasInsecureRedirectRejected: Bool {
+        lock.withLock { rejectedInsecureRedirect }
+    }
+
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
@@ -252,6 +272,7 @@ private final class HTTPSOnlyRedirectDelegate: NSObject, URLSessionTaskDelegate,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
         guard request.url?.scheme?.lowercased() == "https" else {
+            lock.withLock { rejectedInsecureRedirect = true }
             completionHandler(nil)
             return
         }
@@ -264,6 +285,12 @@ private final class HTTPSOnlyRedirectDelegate: NSObject, URLSessionTaskDelegate,
 }
 
 struct LiveUpdateDownloadClient: UpdateDownloadClient {
+    private let makeSessionConfiguration: @Sendable () -> URLSessionConfiguration
+
+    init(makeSessionConfiguration: @escaping @Sendable () -> URLSessionConfiguration = { .ephemeral }) {
+        self.makeSessionConfiguration = makeSessionConfiguration
+    }
+
     static func makeRequest(url: URL) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         request.httpMethod = "GET"
@@ -273,25 +300,47 @@ struct LiveUpdateDownloadClient: UpdateDownloadClient {
         return request
     }
 
+    private func buildConfiguration() -> URLSessionConfiguration {
+        let configuration = makeSessionConfiguration()
+        configuration.httpCookieStorage = nil
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCache = nil
+        return configuration
+    }
+
+    private static func assetFileName(for url: URL) -> String {
+        let name = url.lastPathComponent
+        return name.isEmpty || name == "/" ? url.absoluteString : name
+    }
+
     func downloadText(from url: URL) async throws -> String {
         guard url.scheme?.lowercased() == "https" else {
             throw AppUpdateInstallError.insecureRedirect
         }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.urlCache = nil
-        let session = URLSession(configuration: configuration, delegate: HTTPSOnlyRedirectDelegate(), delegateQueue: nil)
+        let delegate = HTTPSOnlyRedirectDelegate()
+        let session = URLSession(configuration: buildConfiguration(), delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: Self.makeRequest(url: url))
         } catch {
+            if delegate.wasInsecureRedirectRejected {
+                throw AppUpdateInstallError.insecureRedirect
+            }
             throw AppUpdateInstallError.downloadFailed(error.localizedDescription)
         }
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            throw AppUpdateInstallError.downloadFailed("Server answered with status \(code).")
+        if delegate.wasInsecureRedirectRejected {
+            throw AppUpdateInstallError.insecureRedirect
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw AppUpdateInstallError.downloadFailed("Server answered with status 0.")
+        }
+        if http.statusCode == 404 {
+            throw AppUpdateInstallError.missingAsset(fileName: Self.assetFileName(for: url))
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw AppUpdateInstallError.downloadFailed("Server answered with status \(http.statusCode).")
         }
         guard let text = String(data: data, encoding: .utf8) else {
             throw AppUpdateInstallError.invalidChecksumFile
@@ -307,11 +356,12 @@ struct LiveUpdateDownloadClient: UpdateDownloadClient {
         guard url.scheme?.lowercased() == "https" else {
             throw AppUpdateInstallError.insecureRedirect
         }
-        let delegate = FileDownloadDelegate(destination: destination, onProgress: onProgress)
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.urlCache = nil
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        let delegate = FileDownloadDelegate(
+            requestedFileName: Self.assetFileName(for: url),
+            destination: destination,
+            onProgress: onProgress
+        )
+        let session = URLSession(configuration: buildConfiguration(), delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         let task = session.downloadTask(with: Self.makeRequest(url: url))
@@ -327,12 +377,18 @@ struct LiveUpdateDownloadClient: UpdateDownloadClient {
 
 private final class FileDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let lock = NSLock()
+    private let requestedFileName: String
     private let destination: URL
     private let onProgress: @Sendable (UpdateDownloadProgress) -> Void
     private var continuation: CheckedContinuation<Void, Error>?
     private var rejectedInsecureRedirect = false
 
-    init(destination: URL, onProgress: @escaping @Sendable (UpdateDownloadProgress) -> Void) {
+    init(
+        requestedFileName: String,
+        destination: URL,
+        onProgress: @escaping @Sendable (UpdateDownloadProgress) -> Void
+    ) {
+        self.requestedFileName = requestedFileName
         self.destination = destination
         self.onProgress = onProgress
     }
@@ -385,8 +441,16 @@ private final class FileDownloadDelegate: NSObject, URLSessionDownloadDelegate, 
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        if lock.withLock({ rejectedInsecureRedirect }) {
+            finish(.failure(AppUpdateInstallError.insecureRedirect))
+            return
+        }
         guard let http = downloadTask.response as? HTTPURLResponse else {
             finish(.failure(AppUpdateInstallError.downloadFailed("Invalid server response.")))
+            return
+        }
+        if http.statusCode == 404 {
+            finish(.failure(AppUpdateInstallError.missingAsset(fileName: requestedFileName)))
             return
         }
         guard (200..<300).contains(http.statusCode) else {
@@ -406,16 +470,16 @@ private final class FileDownloadDelegate: NSObject, URLSessionDownloadDelegate, 
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error else { return }
+        let insecure = lock.withLock { rejectedInsecureRedirect }
+        if insecure {
+            finish(.failure(AppUpdateInstallError.insecureRedirect))
+            return
+        }
         if let urlError = error as? URLError, urlError.code == .cancelled {
             finish(.failure(CancellationError()))
             return
         }
-        let insecure = lock.withLock { rejectedInsecureRedirect }
-        if insecure {
-            finish(.failure(AppUpdateInstallError.insecureRedirect))
-        } else {
-            finish(.failure(AppUpdateInstallError.downloadFailed(error.localizedDescription)))
-        }
+        finish(.failure(AppUpdateInstallError.downloadFailed(error.localizedDescription)))
     }
 }
 
@@ -514,7 +578,7 @@ struct AppUpdateInstaller: Sendable {
         // 1. Download SHA-256 and DMG.
         onPhase(.downloading(UpdateDownloadProgress(bytesWritten: 0, totalBytes: nil)))
         let checksumText = try await downloader.downloadText(from: release.checksumURL)
-        guard let expectedSHA256 = ReleasePayloadParser.parseSHA256(checksumText) else {
+        guard let expectedSHA256 = AppUpdateRelease.parseSHA256(checksumText) else {
             throw AppUpdateInstallError.invalidChecksumFile
         }
 

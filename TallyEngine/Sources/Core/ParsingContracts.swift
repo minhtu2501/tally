@@ -128,7 +128,7 @@ public struct Expression: Equatable, Sendable {
 }
 
 public enum NumberScale: Equatable, Sendable {
-    case unscaled, thousand, million
+    case unscaled, thousand, million, billion
 }
 
 public enum UnaryOperator: Equatable, Sendable {

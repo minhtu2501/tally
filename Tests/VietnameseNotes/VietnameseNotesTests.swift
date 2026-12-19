@@ -27,14 +27,14 @@ final class VietnameseNotesTests: XCTestCase {
         .comment, // Mình gửi bạn ...
         .blank,
         .comment, // 1. Các khoản ...
-        .comment, // Tạm ứng: 150tr
+        .number(150_000_000), // Tạm ứng: 150tr
         .comment, // Tiền điện: ... = 4tr750
-        .comment, // Anh Nam ứng (...): 1tr200
-        .comment, // Bàn ghế + kệ sách: 3tr650
-        .comment, // → Tổng đã thanh toán: ...
+        .number(1_200_000), // Anh Nam ứng (...): 1tr200
+        .number(3_650_000), // Bàn ghế + kệ sách: 3tr650
+        .number(161_350_000), // → Tổng đã thanh toán: 161tr350 (ngàn đồng)
         .blank,
         .comment, // 2. Khoản giữ lại bảo hành:
-        .comment, // 14tr000 (...)
+        .comment, // 9tr000 (...)
     ]
 
     static let fixtures: [AcceptanceFixture] = [
@@ -99,6 +99,10 @@ final class VietnameseNotesTests: XCTestCase {
             10: "152",
             12: "733.333,33",
             15: "45.120.750",
+            20: "150.000.000",
+            22: "1.200.000",
+            23: "3.650.000",
+            24: "161.350.000",
         ])
     }
 

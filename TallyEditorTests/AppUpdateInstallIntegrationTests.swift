@@ -116,6 +116,84 @@ final class AppUpdateInstallIntegrationTests: XCTestCase {
         try assertNoLeftoverTempOrStagingFiles()
     }
 
+    func testMissingAssetAtDownloadLeavesRunningAppUntouchedAndReportsClearMessage() async throws {
+        struct MissingAssetDownloadClient: UpdateDownloadClient {
+            let missingChecksum: Bool
+            let validChecksum: String
+
+            func downloadText(from url: URL) async throws -> String {
+                if missingChecksum {
+                    throw AppUpdateInstallError.missingAsset(fileName: url.lastPathComponent)
+                }
+                return validChecksum
+            }
+
+            func downloadFile(
+                from url: URL,
+                to destination: URL,
+                onProgress: @escaping @Sendable (UpdateDownloadProgress) -> Void
+            ) async throws {
+                throw AppUpdateInstallError.missingAsset(fileName: url.lastPathComponent)
+            }
+        }
+
+        let release = makeRelease("1.4.0")
+        let prefs = TallyPreferences(defaults: defaults)
+        let validHash = String(repeating: "a", count: 64) + "  Tally-1.4.0.dmg\n"
+
+        // Case 1: missing .sha256 asset
+        let missingChecksumController = AppUpdateController(
+            preferences: prefs,
+            currentVersion: AppVersion("1.3.0"),
+            releaseSource: StaticReleaseSource(result: .success(release)),
+            installer: AppUpdateInstaller(
+                downloader: MissingAssetDownloadClient(missingChecksum: true, validChecksum: validHash),
+                environment: makeEnvironment(currentVersion: "1.3.0")
+            ),
+            terminate: {},
+            openURL: { _ in }
+        )
+        await missingChecksumController.checkManually()
+        let checksumInstalled = await missingChecksumController.installAvailableUpdate()
+        XCTAssertFalse(checksumInstalled)
+        XCTAssertEqual(
+            missingChecksumController.state,
+            .installFailed(
+                release,
+                message: AppUpdateInstallError.missingAsset(fileName: "Tally-1.4.0.dmg.sha256").localizedDescription
+            )
+        )
+        XCTAssertEqual(try readBundleVersion(at: installedApp), "1.3.0")
+        XCTAssertEqual(try readMarker(at: installedApp), "old-1.3.0")
+        try assertNoLeftoverTempOrStagingFiles()
+
+        // Case 2: missing .dmg asset
+        let missingDMGController = AppUpdateController(
+            preferences: prefs,
+            currentVersion: AppVersion("1.3.0"),
+            releaseSource: StaticReleaseSource(result: .success(release)),
+            installer: AppUpdateInstaller(
+                downloader: MissingAssetDownloadClient(missingChecksum: false, validChecksum: validHash),
+                environment: makeEnvironment(currentVersion: "1.3.0")
+            ),
+            terminate: {},
+            openURL: { _ in }
+        )
+        await missingDMGController.checkManually()
+        let dmgInstalled = await missingDMGController.installAvailableUpdate()
+        XCTAssertFalse(dmgInstalled)
+        XCTAssertEqual(
+            missingDMGController.state,
+            .installFailed(
+                release,
+                message: AppUpdateInstallError.missingAsset(fileName: "Tally-1.4.0.dmg").localizedDescription
+            )
+        )
+        XCTAssertEqual(try readBundleVersion(at: installedApp), "1.3.0")
+        XCTAssertEqual(try readMarker(at: installedApp), "old-1.3.0")
+        try assertNoLeftoverTempOrStagingFiles()
+    }
+
     func testChecksumMismatchRejectsBeforeMountingAndLeavesBundleUntouched() async throws {
         let (dmgURL, _) = try buildFixtureDMG(
             name: "Tally-1.4.0.dmg",

@@ -492,6 +492,7 @@ final class NoteExportTests: XCTestCase {
         tổng lãi vay 500tr 9% 20 năm
         tổng trả vay 500tr 9% 20 năm
         Gửi mẹ: 2tr
+        gửi mẹ 2tr
         """
         let exportSnapshot = NoteExportSnapshot(noteID: UUID(), title: "Tiết kiệm & vay", text: text, locale: locale)
 
@@ -504,7 +505,8 @@ final class NoteExportTests: XCTestCase {
             "góp 5tr/tháng 8% 10 năm  →  914.730.175,91 ₫",
             "tổng lãi vay 500tr 9% 20 năm  →  579.671.147,02 ₫",
             "tổng trả vay 500tr 9% 20 năm  →  1.079.671.147,02 ₫",
-            "Gửi mẹ: 2tr",
+            "Gửi mẹ: 2tr  →  2.000.000",
+            "gửi mẹ 2tr",
         ].joined(separator: "\n")
         XCTAssertEqual(plain, expectedPlain)
 
@@ -512,6 +514,52 @@ final class NoteExportTests: XCTestCase {
         XCTAssertTrue(markdown.contains("| `gửi 200tr 6% 3 năm` | 238.203.200 ₫ |"))
         XCTAssertTrue(markdown.contains("| `góp 5tr/tháng 8% 10 năm` | 914.730.175,91 ₫ |"))
         XCTAssertTrue(markdown.contains("| `tổng lãi vay 500tr 9% 20 năm` | 579.671.147,02 ₫ |"))
+    }
+
+    func testExportAndHoverIncludeVietnameseAmountShorthand() async throws {
+        let snapshot = try await makeSnapshot()
+        let locale = Locale(identifier: "vi_VN")
+        let services = makeServices(snapshot: snapshot, precision: 6, numberLocale: locale)
+
+        let text = """
+        1tr2 / 5 - 10%
+        2tr - 20% + 8%
+        18 củ + 2 củ - 4 củ rưỡi
+        500 cành + 350 cành
+        1 tỷ 2 * 30%
+        line1 * 2
+        vay 1 tỷ 2 lãi 9% 20 năm
+        gửi 2 triệu rưỡi 6% 1 năm
+        2 củ cà rốt 15K #an
+        1 triệu người
+        """
+        let exportSnapshot = NoteExportSnapshot(noteID: UUID(), title: "Chi tiêu", text: text, locale: locale)
+
+        let plain = try NoteExporter.export(snapshot: exportSnapshot, services: services, format: .plainText)
+        let expectedPlain = [
+            "1tr2 / 5 - 10%  →  216.000",
+            "2tr - 20% + 8%  →  1.728.000",
+            "18 củ + 2 củ - 4 củ rưỡi  →  15.500.000",
+            "500 cành + 350 cành  →  850.000",
+            "1 tỷ 2 * 30%  →  360.000.000",
+            "line1 * 2  →  432.000",
+            "vay 1 tỷ 2 lãi 9% 20 năm  →  10.796.711,47 ₫",
+            "gửi 2 triệu rưỡi 6% 1 năm  →  2.650.000 ₫",
+            "2 củ cà rốt 15K #an",
+            "1 triệu người",
+        ].joined(separator: "\n")
+        XCTAssertEqual(plain, expectedPlain)
+
+        let markdown = try NoteExporter.export(snapshot: exportSnapshot, services: services, format: .markdown)
+        XCTAssertTrue(markdown.contains("| `1tr2 / 5 - 10%` | 216.000 |"))
+        XCTAssertTrue(markdown.contains("| `18 củ + 2 củ - 4 củ rưỡi` | 15.500.000 |"))
+        XCTAssertTrue(markdown.contains("| `1 tỷ 2 * 30%` | 360.000.000 |"))
+        XCTAssertTrue(markdown.contains("| `2 củ cà rốt 15K #an` | |"))
+
+        // Hover presentation for `line1` carries the evaluated shorthand value.
+        let results = try services.evaluator.evaluate(text, context: services.context)
+        let presentation = try EditorPresentation(results: results, formatter: services.formatter, locale: locale)
+        XCTAssertEqual(presentation.references.map(\.help), ["Line 1: 216.000"])
     }
 
     // MARK: - Helpers

@@ -161,6 +161,7 @@ private struct EvaluationPass {
             case .unscaled: return .number(amount)
             case .thousand: return .number(DecimalArithmetic.multiply(amount, 1_000))
             case .million: return .number(DecimalArithmetic.multiply(amount, 1_000_000))
+            case .billion: return .number(DecimalArithmetic.multiply(amount, 1_000_000_000))
             }
         case .variable(let name):
             if let value = variables[name] { return value }

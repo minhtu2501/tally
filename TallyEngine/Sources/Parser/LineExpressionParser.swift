@@ -38,7 +38,7 @@ struct LineExpressionParser {
         "hkd": "HKD", "twd": "TWD", "aud": "AUD", "cad": "CAD", "chf": "CHF", "₫": "VND",
     ]
     /// Scale words that may follow a number after a space, as in `640 K` or `200 M`.
-    private static let scaleWords: [String: NumberScale] = ["k": .thousand, "K": .thousand, "M": .million]
+    static let scaleWords: [String: NumberScale] = ["k": .thousand, "K": .thousand, "M": .million]
     private static let zoneAliases: Set<String> = [
         "UTC", "GMT", "Z", "PST", "PDT", "MST", "MDT", "CST", "CDT", "EST", "EDT",
         "HST", "AKST", "AKDT", "BST", "CET", "CEST", "EET", "EEST", "IST", "ICT",
@@ -50,6 +50,7 @@ struct LineExpressionParser {
     ]
 
     var lexemes: [ParserLexeme]
+    let separators: NumberSeparators
     let codeEnd: Int
     var cursor = 0
     /// The line starts with a `Label:` prefix, so a failure reads as note text rather than an error.
@@ -72,8 +73,9 @@ struct LineExpressionParser {
     var hasFinanceDiagnostic = false
 
     /// With `readsTagTotals`, tags are part of the calculation; otherwise it ends at the first one.
-    init(lexemes: [ParserLexeme], readsTagTotals: Bool = false) {
+    init(lexemes: [ParserLexeme], separators: NumberSeparators = .periodDecimal, readsTagTotals: Bool = false) {
         self.lexemes = lexemes
+        self.separators = separators
         codeEnd = lexemes.firstIndex { lexeme in
             switch lexeme.kind {
             case .trivia: return true
@@ -321,20 +323,25 @@ struct LineExpressionParser {
 
     /// `3,2(sieuthi)` or `161 (ngàn đồng)`: words in parentheses after a value annotate it.
     private mutating func skipInlineLabel() {
-        guard current?.grammarText == "(" else { return }
-        var index = cursor + 1
-        while index < codeEnd, lexemes[index].isWord { index += 1 }
-        guard index > cursor + 1, index < codeEnd, lexemes[index].grammarText == ")" else { return }
-        for label in cursor...index { lexemes[label].highlight = .comment }
-        cursor = index + 1
+        guard let end = inlineLabelEnd(at: cursor) else { return }
+        for label in cursor...end { lexemes[label].highlight = .comment }
+        cursor = end + 1
     }
 
-    private func canStartOperand(_ token: ParserLexeme?) -> Bool {
+    func inlineLabelEnd(at start: Int) -> Int? {
+        guard start < codeEnd, lexemes[start].grammarText == "(" else { return nil }
+        var index = start + 1
+        while index < codeEnd, lexemes[index].isWord { index += 1 }
+        guard index > start + 1, index < codeEnd, lexemes[index].grammarText == ")" else { return nil }
+        return index
+    }
+
+    func canStartOperand(_ token: ParserLexeme?) -> Bool {
         guard let token else { return false }
         return token.isTicker || ["+", "-", "−"].contains(token.grammarText) || canStartModuloOperand(token)
     }
 
-    private func canStartModuloOperand(_ token: ParserLexeme?) -> Bool {
+    func canStartModuloOperand(_ token: ParserLexeme?) -> Bool {
         guard let token else { return false }
         switch token.kind {
         case .number, .date: return true
@@ -404,20 +411,9 @@ struct LineExpressionParser {
         return false
     }
 
-    /// Reads the number at the cursor and a scale word after it, as in `640 K` (640,000) or `2 M`.
+    /// Reads the number at the cursor and any scale suffix (`K`, `M`, or Vietnamese amount shorthand).
     mutating func parseNumber() -> Expression {
-        guard case let .number(decimal, scale) = lexemes[cursor].kind else {
-            preconditionFailure("parseNumber() requires a number token")
-        }
-        let token = lexemes[cursor]
-        cursor += 1
-        if scale == .unscaled, let word = current, word.isWord, let wordScale = Self.scaleWords[word.spelling] {
-            lexemes[cursor].highlight = .number
-            cursor += 1
-            return Expression(kind: .number(decimal, scale: wordScale),
-                              range: SourceRange(location: token.range.location, length: word.end - token.range.location))
-        }
-        return Expression(kind: .number(decimal, scale: scale), range: token.range)
+        parseNumberWithScale(context: .ordinary).expression
     }
 
     private mutating func parseWord(_ token: ParserLexeme) throws -> Expression {

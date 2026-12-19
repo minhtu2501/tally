@@ -117,7 +117,7 @@ private final class LiveEditor {
     let locale: Locale
     private let services: TallyEditor.Services
 
-    init(document: String, locale: Locale, expectedResults: Int = 3) throws {
+    init(document: String, locale: Locale, expectedResults: Int = 4) throws {
         self.locale = locale
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 600), styleMask: [.titled], backing: .buffered, defer: true)
         window.contentView = view

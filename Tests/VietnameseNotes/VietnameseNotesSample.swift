@@ -28,14 +28,14 @@ enum VietnameseNotesSample {
         Line(text: "Mình gửi bạn bảng tổng hợp chi phí sửa nhà và kế hoạch thanh toán như này nhé:", expected: "none"),
         Line(text: "", expected: "none"),
         Line(text: "1. Các khoản đã thanh toán / tạm ứng (TU):", expected: "none"),
-        Line(text: "Tạm ứng: 150tr", expected: "none (shorthand, no error)"),
+        Line(text: "Tạm ứng: 150tr", expected: "150.000.000"),
         Line(text: "Tiền điện: 1tr850 + 2tr400 + 350K + 150K = 4tr750", expected: "none (a + b = c note, no error)"),
-        Line(text: "Anh Nam ứng (đợt 1, chưa hoàn lại): 1tr200", expected: "none (shorthand, no error)"),
-        Line(text: "Bàn ghế + kệ sách: 3tr650", expected: "none (shorthand, no error)"),
-        Line(text: "→ Tổng đã thanh toán: 161tr350 (ngàn đồng)", expected: "none (shorthand, no error)"),
+        Line(text: "Anh Nam ứng (đợt 1, chưa hoàn lại): 1tr200", expected: "1.200.000"),
+        Line(text: "Bàn ghế + kệ sách: 3tr650", expected: "3.650.000"),
+        Line(text: "→ Tổng đã thanh toán: 161tr350 (ngàn đồng)", expected: "161.350.000"),
         Line(text: "", expected: "none"),
         Line(text: "2. Khoản giữ lại bảo hành:", expected: "none"),
-        Line(text: "9tr000 (tương đương 5% / tổng 180.000)", expected: "none (shorthand, no error)"),
+        Line(text: "9tr000 (tương đương 5% / tổng 180.000)", expected: "none (note text, no error)"),
     ]
 
     static var document: String { lines.map(\.text).joined(separator: "\n") }

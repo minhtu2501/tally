@@ -30,7 +30,7 @@ final class EditorLongTextTests: XCTestCase {
         let document = [
             String(repeating: sentence, count: 6),
             "1. Các khoản đã thanh toán / tạm ứng (TU):",
-            "Tạm ứng: 150tr",
+            "Tạm ứng: 50.000đ",
             "Tiền điện: 1tr850 + 2tr400 + 350K + 150K = 4tr750",
             "2 + 3",
         ].joined(separator: "\n")
@@ -81,7 +81,7 @@ final class EditorLongTextTests: XCTestCase {
 
         XCTAssertEqual(editor.results.count, 1_000)
         XCTAssertEqual(editor.results.map(\.line.number), Array(0..<1_000))
-        XCTAssertEqual(editor.presentation.results.count, 800)
+        XCTAssertEqual(editor.presentation.results.count, 900)
         XCTAssertFalse(editor.results.contains { if case .error = $0.kind { true } else { false } })
         // Generous bound for a debug build on CI; a regression to quadratic layout blows far past it.
         XCTAssertLessThan(elapsed, .seconds(5))

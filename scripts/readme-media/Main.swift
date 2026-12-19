@@ -57,13 +57,16 @@ enum Main {
             góp 5tr/tháng 8% 10 năm
 
             cafe = 40 x 25500 vnd
-            250K + 640K
+            1tr2 / 5 - 10%
+            2 triệu rưỡi + 300K
+            18 củ + 2 củ - 4 củ rưỡi
+            1 tỷ 2 * 30%
             chi = 3,2(sieuthi) + 5(xangxe)
-            Tạm ứng: 2500000
+            Tạm ứng: 150tr
             Mình gửi bảng tính dự kiến nhé:
             """
         for dark in [false, true] {
-            let stage = Stage(title: "Kế hoạch tài chính", text: note, size: NSSize(width: 760, height: 500), dark: dark, resultsWidth: 235)
+            let stage = Stage(title: "Kế hoạch tài chính", text: note, size: NSSize(width: 760, height: 432), dark: dark, resultsWidth: 235)
             write(shadowed(stage.image()), to: "vietnamese-notes-\(dark ? "dark" : "light").png")
         }
     }
@@ -109,7 +112,7 @@ enum Main {
         let gapY = 20.0
         let pad = 24.0
         let makeUpToDate = Stage.makeStaticUpdateController(
-            currentVersion: "1.4.0", latestVersion: "1.4.0", checkDate: sampleDate
+            currentVersion: "1.4.1", latestVersion: "1.4.1", checkDate: sampleDate
         )
         for dark in [false, true] {
             let general = Stage.settingsImage(tab: .general, dark: dark)
@@ -191,7 +194,7 @@ enum Main {
             """
         let sampleDate = ISO8601DateFormatter().date(from: "2025-01-01T09:00:00Z")!
         let makeUpdate = Stage.makeStaticUpdateController(
-            currentVersion: "1.4.0", latestVersion: "1.5.0", checkDate: sampleDate
+            currentVersion: "1.4.1", latestVersion: "1.5.0", checkDate: sampleDate
         )
         for dark in [false, true] {
             let stage = Stage(

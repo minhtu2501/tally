@@ -35,13 +35,15 @@ extension AcceptanceFixtures {
             .init("label-assignment", "Rent: rent = 900\nrent * 2", [.number(900), .number(1_800)]),
             .init("label-aggregate", "4\n6\nTổng: sum", [.number(4), .number(6), .number(10)]),
             .init("label-only-heading", "2. Khoản giữ lại bảo hành:", .comment),
-            .init("label-with-shorthand-is-text", "Tạm ứng: 150tr", .comment),
+            .init("label-with-vietnamese-scale", "Tạm ứng: 150tr", .number(150_000_000)),
             .init("label-with-equation-is-text", "Tiền điện: 1tr850 + 2tr400 + 350K + 150K = 4tr750", .comment),
             .init("label-failure-is-text", "Rent: 5 / 0", .comment),
-            .init("label-text-keeps-prev", "8\nGhi chú: 1tr\nprev * 2", [.number(8), .comment, .number(16)]),
-            // Glued shorthand such as `150tr` is note text, never an error.
-            .init("glued-shorthand-is-text", "150tr", .comment),
-            .init("glued-shorthand-sum-is-text", "1tr850 + 2tr400", .comment),
+            .init("label-text-keeps-prev", "8\nGhi chú: 150xyz\nprev * 2", [.number(8), .comment, .number(16)]),
+            // Unknown glued shorthand such as `50000đ` or `150xyz` is note text, never an error;
+            // Vietnamese amount shorthand (`150tr`, `1tr850`) calculates as a unitless scale.
+            .init("glued-unknown-shorthand-is-text", "50000đ", .comment),
+            .init("vietnamese-shorthand-calculates", "150tr", .number(150_000_000)),
+            .init("vietnamese-shorthand-sum-calculates", "1tr850 + 2tr400", .number(4_250_000)),
             .init("spaced-unknown-unit-is-an-error", "5 marbles", .diagnostic),
             // Prose never shows a result or an error marker.
             .init("prose-sentence", "Buy milk and eggs", .comment),
@@ -50,7 +52,7 @@ extension AcceptanceFixtures {
             .init("prose-incidental-numbers", "Tháng 3 tăng 5% so với 2 tháng trước", .comment),
             .init("prose-single-vietnamese-word-and-number", "tăng 5%", .comment),
             .init("prose-unknown-currency-words", "M jpy in vnd", .comment),
-            .init("prose-with-arrow", "→ Tổng đã thanh toán: 161tr350 (ngàn đồng)", .comment),
+            .init("label-with-arrow-and-inline-note", "→ Tổng đã thanh toán: 161tr350 (ngàn đồng)", .number(161_350_000)),
             .init("prose-trailing-parenthetical", "9tr000 (tương đương 5% / tổng 180.000)", .comment),
             .init("prose-keeps-comment", "Buy milk // later", .comment),
             .init("prose-long-paragraph", paragraph, .comment),

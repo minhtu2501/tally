@@ -11,7 +11,6 @@ final class SavingsAndTotalLoanTests: XCTestCase {
 
     func testOrdinarySentencesAndLabelsWithSavingsKeywordsKeepExistingBehavior() throws {
         let plainTextLines = [
-            "Gửi mẹ: 2tr",
             "tiết kiệm được 50K",
             "Gửi bạn bảng chi phí tháng này:",
             "gửi tiền về nhà cuối tuần",
@@ -23,8 +22,6 @@ final class SavingsAndTotalLoanTests: XCTestCase {
             "lãi kép là kỳ quan thứ tám",
             "tổng lãi vay ngân hàng năm nay",
             "tổng trả vay mỗi năm khá cao",
-            "tiết kiệm: 5tr",
-            "góp quỹ: 200tr",
         ]
         for line in plainTextLines {
             let result = try evaluateSingle(line, locale: vietnamese)
@@ -32,9 +29,18 @@ final class SavingsAndTotalLoanTests: XCTestCase {
             XCTAssertFalse(result.tokens.contains { $0.kind == .invalid }, "Unexpected invalid token for: \(line)")
         }
 
-        // Labelled calculations with these words must continue to evaluate unchanged.
+        // Labelled calculations with these words must evaluate as ordinary amounts, not finance phrases.
         let labelledPlain = try evaluateSingle("Gửi mẹ: 200K", locale: vietnamese)
         XCTAssertEqual(try unwrapNumber(labelledPlain), 200_000)
+
+        let labelledTwoMillion = try evaluateSingle("Gửi mẹ: 2tr", locale: vietnamese)
+        XCTAssertEqual(try unwrapNumber(labelledTwoMillion), 2_000_000)
+
+        let labelledFiveMillion = try evaluateSingle("tiết kiệm: 5tr", locale: vietnamese)
+        XCTAssertEqual(try unwrapNumber(labelledFiveMillion), 5_000_000)
+
+        let labelledFund = try evaluateSingle("góp quỹ: 200tr", locale: vietnamese)
+        XCTAssertEqual(try unwrapNumber(labelledFund), 200_000_000)
 
         let labelledVND = try evaluateSingle("Gửi mẹ: 2000000 vnd", locale: vietnamese)
         XCTAssertEqual(try unwrapMoney(labelledVND, currency: "VND"), 2_000_000)

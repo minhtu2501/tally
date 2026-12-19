@@ -90,68 +90,238 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertNil(AppVersion("v1.2.3.4.5"))
     }
 
-    // MARK: - Payload parsing & privacy request headers
+    // MARK: - Redirect parsing, constructed asset URLs & privacy request headers
 
-    func testParseValidGitHubReleasePayload() throws {
-        let json = makeReleaseJSON(tag: "v1.10.0")
-        let release = try ReleasePayloadParser.parse(Data(json.utf8))
+    func testValidRedirectBuildsExpectedReleaseAndAssetURLs() async throws {
+        var capturedRequest: URLRequest?
+        let source = GitHubReleaseSource { request in
+            capturedRequest = request
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 302,
+                httpVersion: nil,
+                headerFields: ["Location": "https://github.com/minhtu2501/tally/releases/tag/v1.10.0"]
+            )!
+            return (Data(), response)
+        }
 
+        let release = try await source.fetchLatestRelease()
+        XCTAssertEqual(capturedRequest?.url?.absoluteString, "https://github.com/minhtu2501/tally/releases/latest")
         XCTAssertEqual(release.version, AppVersion("1.10.0"))
         XCTAssertEqual(release.tagName, "v1.10.0")
         XCTAssertEqual(release.dmgFileName, "Tally-1.10.0.dmg")
         XCTAssertEqual(release.checksumFileName, "Tally-1.10.0.dmg.sha256")
         XCTAssertEqual(release.releasePageURL.absoluteString, "https://github.com/minhtu2501/tally/releases/tag/v1.10.0")
+        XCTAssertEqual(
+            release.dmgURL.absoluteString,
+            "https://github.com/minhtu2501/tally/releases/download/v1.10.0/Tally-1.10.0.dmg"
+        )
+        XCTAssertEqual(
+            release.checksumURL.absoluteString,
+            "https://github.com/minhtu2501/tally/releases/download/v1.10.0/Tally-1.10.0.dmg.sha256"
+        )
     }
 
-    func testParseRejectsDraftPrereleaseAndMissingAssets() {
-        let draft = makeReleaseJSON(tag: "v1.4.0", draft: true)
-        XCTAssertThrowsError(try ReleasePayloadParser.parse(Data(draft.utf8))) { error in
-            XCTAssertEqual(error as? AppUpdatePayloadError, .draftRelease)
+    func testRedirectV1_10_0IsNewerThanV1_9_0EndToEnd() async throws {
+        let source = GitHubReleaseSource { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 302,
+                httpVersion: nil,
+                headerFields: ["Location": "https://github.com/minhtu2501/tally/releases/tag/v1.10.0"]
+            )!
+            return (Data(), response)
+        }
+        let controller = makeController(currentVersion: "1.9.0", source: source)
+
+        await controller.checkManually()
+        let expected = AppUpdateRelease.githubRelease(version: AppVersion("1.10.0")!)
+        XCTAssertEqual(controller.state, .available(expected, eligibility: .eligible, wasSkipped: false))
+
+        let olderSource = GitHubReleaseSource { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 302,
+                httpVersion: nil,
+                headerFields: ["Location": "https://github.com/minhtu2501/tally/releases/tag/v1.9.0"]
+            )!
+            return (Data(), response)
+        }
+        let newerController = makeController(currentVersion: "1.10.0", source: olderSource)
+        await newerController.checkManually()
+        XCTAssertEqual(newerController.state, .upToDate(version: AppVersion("1.10.0")!, manual: true))
+    }
+
+    func testRejectsUntrustedRedirectHostPathSchemeAndNonVersionTags() async {
+        // Redirect to another host
+        for location in [
+            "https://evil.example/minhtu2501/tally/releases/tag/v1.5.0",
+            "https://github.com.evil.example/minhtu2501/tally/releases/tag/v1.5.0",
+            "https://api.github.com/minhtu2501/tally/releases/tag/v1.5.0",
+            "https://github.com:8443/minhtu2501/tally/releases/tag/v1.5.0",
+        ] {
+            await assertRedirectError(statusCode: 302, location: location, expected: .invalidRedirect)
         }
 
-        let prerelease = makeReleaseJSON(tag: "v1.4.0", prerelease: true)
-        XCTAssertThrowsError(try ReleasePayloadParser.parse(Data(prerelease.utf8))) { error in
-            XCTAssertEqual(error as? AppUpdatePayloadError, .prerelease)
+        // Redirect to another repository or unexpected path
+        for location in [
+            "https://github.com/otheruser/tally/releases/tag/v1.5.0",
+            "https://github.com/minhtu2501/otherrepo/releases/tag/v1.5.0",
+            "https://github.com/MINHTU2501/tally/releases/tag/v1.5.0",
+            "https://github.com/minhtu2501/tally/releases/tag/v1.5.0/extra",
+            "https://github.com/minhtu2501/tally/releases/tag/v1.5.0/",
+            "https://github.com/minhtu2501/tally/releases/tag/v1.5.0?foo=bar",
+            "https://github.com/minhtu2501/tally/releases/tag/v1.5.0#notes",
+            "https://github.com/minhtu2501/tally/releases/tag/",
+            "/minhtu2501/tally/releases/tag/v1.5.0",
+        ] {
+            await assertRedirectError(statusCode: 302, location: location, expected: .invalidRedirect)
         }
 
-        let missingDMG = makeReleaseJSON(tag: "v1.4.0", includeDMG: false)
-        XCTAssertThrowsError(try ReleasePayloadParser.parse(Data(missingDMG.utf8))) { error in
-            XCTAssertEqual(error as? AppUpdatePayloadError, .missingDMGAsset(expectedName: "Tally-1.4.0.dmg"))
+        // Missing Location header on redirect
+        await assertRedirectError(statusCode: 302, location: nil, expected: .invalidRedirect)
+
+        // Plain HTTP redirect
+        await assertRedirectError(
+            statusCode: 302,
+            location: "http://github.com/minhtu2501/tally/releases/tag/v1.5.0",
+            expected: .insecureRedirect
+        )
+
+        // Non-version tags
+        for tag in ["nightly", "latest", "1.5.0", "V1.5.0", "vv1.5.0", "v1.5.0-beta.1", "v1.5.0-rc1", "v1", "v1.2.3.4.5"] {
+            await assertRedirectError(
+                statusCode: 302,
+                location: "https://github.com/minhtu2501/tally/releases/tag/\(tag)",
+                expected: .invalidVersion(tag)
+            )
+        }
+    }
+
+    func testBareReleasesRedirectAnd200MeanNoPublishedRelease() async {
+        await assertRedirectError(
+            statusCode: 302,
+            location: "https://github.com/minhtu2501/tally/releases",
+            expected: .noPublishedRelease
+        )
+        await assertRedirectError(
+            statusCode: 302,
+            location: "https://github.com/minhtu2501/tally/releases/",
+            expected: .noPublishedRelease
+        )
+        await assertRedirectError(statusCode: 200, location: nil, expected: .noPublishedRelease)
+    }
+
+    func testGitHubReleaseSourceMapsHTTPStatusesAndNetworkErrors() async {
+        await assertRedirectError(statusCode: 404, location: nil, expected: .httpStatus(404))
+        await assertRedirectError(statusCode: 429, location: nil, expected: .httpStatus(429))
+        await assertRedirectError(statusCode: 503, location: nil, expected: .httpStatus(503))
+
+        let offlineSource = GitHubReleaseSource { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        do {
+            _ = try await offlineSource.fetchLatestRelease()
+            XCTFail("Expected offline error")
+        } catch let error as AppUpdateCheckError {
+            XCTAssertEqual(error, .offline)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
         }
 
-        let missingChecksum = makeReleaseJSON(tag: "v1.4.0", includeChecksum: false)
-        XCTAssertThrowsError(try ReleasePayloadParser.parse(Data(missingChecksum.utf8))) { error in
-            XCTAssertEqual(error as? AppUpdatePayloadError, .missingChecksumAsset(expectedName: "Tally-1.4.0.dmg.sha256"))
+        let networkSource = GitHubReleaseSource { _ in
+            throw URLError(.cannotDecodeRawData)
         }
-
-        let insecureAsset = makeReleaseJSON(tag: "v1.4.0", scheme: "http")
-        XCTAssertThrowsError(try ReleasePayloadParser.parse(Data(insecureAsset.utf8))) { error in
-            XCTAssertEqual(error as? AppUpdatePayloadError, .insecureAssetURL)
-        }
-
-        XCTAssertThrowsError(try ReleasePayloadParser.parse(Data("not json".utf8))) { error in
-            XCTAssertEqual(error as? AppUpdatePayloadError, .invalidJSON)
+        do {
+            _ = try await networkSource.fetchLatestRelease()
+            XCTFail("Expected network error")
+        } catch let error as AppUpdateCheckError {
+            if case .network(let message) = error {
+                XCTAssertFalse(message.isEmpty)
+            } else {
+                XCTFail("Expected network error, got \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
         }
     }
 
     func testParseSHA256Formats() {
         let validHex = String(repeating: "a1b2c3d4", count: 8)
-        XCTAssertEqual(ReleasePayloadParser.parseSHA256("\(validHex)  Tally-1.4.0.dmg\n"), validHex)
-        XCTAssertEqual(ReleasePayloadParser.parseSHA256("\n  \(validHex.uppercased())\tTally-1.4.0.dmg  "), validHex)
-        XCTAssertNil(ReleasePayloadParser.parseSHA256("not-a-hash  Tally-1.4.0.dmg"))
-        XCTAssertNil(ReleasePayloadParser.parseSHA256("abcd1234  Tally-1.4.0.dmg"))
-        XCTAssertNil(ReleasePayloadParser.parseSHA256(""))
+        XCTAssertEqual(AppUpdateRelease.parseSHA256("\(validHex)  Tally-1.4.0.dmg\n"), validHex)
+        XCTAssertEqual(AppUpdateRelease.parseSHA256("\n  \(validHex.uppercased())\tTally-1.4.0.dmg  "), validHex)
+        XCTAssertNil(AppUpdateRelease.parseSHA256("not-a-hash  Tally-1.4.0.dmg"))
+        XCTAssertNil(AppUpdateRelease.parseSHA256("abcd1234  Tally-1.4.0.dmg"))
+        XCTAssertNil(AppUpdateRelease.parseSHA256(""))
     }
 
-    func testGitHubRequestUsesPlainGETAndNoIdentifyingHeaders() {
+    func testGitHubRequestUsesPlainGETAndNoIdentifyingOrAPIHeaders() {
         let request = GitHubReleaseSource.makeRequest()
-        XCTAssertEqual(request.url, AppUpdateConfiguration.latestReleaseURL)
+        XCTAssertEqual(request.url?.absoluteString, "https://github.com/minhtu2501/tally/releases/latest")
         XCTAssertEqual(request.httpMethod, "GET")
         XCTAssertFalse(request.httpShouldHandleCookies)
         XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), AppUpdateConfiguration.userAgent)
         XCTAssertEqual(request.value(forHTTPHeaderField: "Accept-Language"), "en")
         XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
         XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Accept"))
+        XCTAssertNil(request.value(forHTTPHeaderField: "X-GitHub-Api-Version"))
+    }
+
+    func testLiveDownloadClientReportsMissingAssetAndRefusesInsecureRedirect() async throws {
+        let release = AppUpdateRelease.githubRelease(version: AppVersion("1.4.0")!)
+
+        // Missing .sha256 asset (404)
+        let checksumClient = makeStubDownloadClient { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!
+            return (response, Data())
+        }
+        do {
+            _ = try await checksumClient.downloadText(from: release.checksumURL)
+            XCTFail("Expected missingAsset for 404 checksum")
+        } catch let error as AppUpdateInstallError {
+            XCTAssertEqual(error, .missingAsset(fileName: "Tally-1.4.0.dmg.sha256"))
+            XCTAssertTrue(error.localizedDescription.contains("Tally-1.4.0.dmg.sha256"))
+        }
+
+        // Missing .dmg asset (404)
+        let tempFile = FileManager.default.temporaryDirectory.appending(path: "missing-dmg-\(UUID().uuidString).dmg")
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+        let dmgClient = makeStubDownloadClient { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!
+            return (response, Data())
+        }
+        do {
+            try await dmgClient.downloadFile(from: release.dmgURL, to: tempFile) { _ in }
+            XCTFail("Expected missingAsset for 404 DMG")
+        } catch let error as AppUpdateInstallError {
+            XCTAssertEqual(error, .missingAsset(fileName: "Tally-1.4.0.dmg"))
+            XCTAssertTrue(error.localizedDescription.contains("Tally-1.4.0.dmg"))
+        }
+
+        // Refuses HTTP redirect downgrade on both text and file download
+        let insecureClient = makeStubDownloadClient { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 302,
+                httpVersion: nil,
+                headerFields: ["Location": "http://objects.example/Tally-1.4.0.dmg"]
+            )!
+            return (response, Data())
+        }
+        do {
+            _ = try await insecureClient.downloadText(from: release.checksumURL)
+            XCTFail("Expected insecureRedirect on text download")
+        } catch let error as AppUpdateInstallError {
+            XCTAssertEqual(error, .insecureRedirect)
+        }
+
+        do {
+            try await insecureClient.downloadFile(from: release.dmgURL, to: tempFile) { _ in }
+            XCTFail("Expected insecureRedirect on file download")
+        } catch let error as AppUpdateInstallError {
+            XCTAssertEqual(error, .insecureRedirect)
+        }
     }
 
     // MARK: - No downgrade, skipped versions, throttle, silent vs manual errors
@@ -165,21 +335,6 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertFalse(controller.showsToolbarIndicator)
 
         source.setResult(.success(makeRelease("1.3.0")))
-        await controller.checkManually()
-        XCTAssertEqual(controller.state, .upToDate(version: AppVersion("1.3.0")!, manual: true))
-        XCTAssertFalse(controller.showsToolbarIndicator)
-    }
-
-    func testDraftAndPrereleaseAreIgnoredAsUpToDateOnManualAndQuietOnAutomatic() async {
-        let source = RecordingReleaseSource(result: .failure(AppUpdateCheckError.payload(.prerelease)))
-        let clock = FakeUpdateClock("2026-12-19T10:00:00Z")
-        let controller = makeController(currentVersion: "1.3.0", source: source, clock: clock)
-
-        await controller.checkAutomaticallyIfDue()
-        XCTAssertEqual(controller.state, .idle)
-        XCTAssertFalse(controller.showsToolbarIndicator)
-
-        source.setResult(.failure(AppUpdateCheckError.payload(.draftRelease)))
         await controller.checkManually()
         XCTAssertEqual(controller.state, .upToDate(version: AppVersion("1.3.0")!, manual: true))
         XCTAssertFalse(controller.showsToolbarIndicator)
@@ -266,10 +421,14 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(controller.state, .idle, "Automatic check failure must stay silent")
         XCTAssertFalse(controller.showsToolbarIndicator)
 
-        // Rate-limited manual check reports a clear reason.
-        source.setResult(.failure(AppUpdateCheckError.rateLimited))
+        source.setResult(.failure(AppUpdateCheckError.noPublishedRelease))
         await controller.checkManually()
-        XCTAssertEqual(controller.state, .checkFailed(message: AppUpdateCheckError.rateLimited.localizedDescription))
+        XCTAssertEqual(controller.state, .checkFailed(message: AppUpdateCheckError.noPublishedRelease.localizedDescription))
+        XCTAssertFalse(controller.showsToolbarIndicator)
+
+        source.setResult(.failure(AppUpdateCheckError.httpStatus(429)))
+        await controller.checkManually()
+        XCTAssertEqual(controller.state, .checkFailed(message: AppUpdateCheckError.httpStatus(429).localizedDescription))
         XCTAssertFalse(controller.showsToolbarIndicator)
     }
 
@@ -323,33 +482,6 @@ final class AppUpdateTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: tempDir.path)
         if geteuid() != 0 {
             XCTAssertEqual(AppUpdateInstaller.defaultCheckEligibility(for: appURL), .notWritable(directoryPath: tempDir.path))
-        }
-    }
-
-    func testGitHubReleaseSourceMapsHTTPStatuses() async throws {
-        let rateLimited = GitHubReleaseSource { request in
-            let response = HTTPURLResponse(
-                url: request.url!, statusCode: 403, httpVersion: nil,
-                headerFields: ["X-RateLimit-Remaining": "0"]
-            )!
-            return (Data(), response)
-        }
-        do {
-            _ = try await rateLimited.fetchLatestRelease()
-            XCTFail("Expected rateLimited error")
-        } catch let error as AppUpdateCheckError {
-            XCTAssertEqual(error, .rateLimited)
-        }
-
-        let notFound = GitHubReleaseSource { request in
-            let response = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!
-            return (Data(), response)
-        }
-        do {
-            _ = try await notFound.fetchLatestRelease()
-            XCTFail("Expected noPublishedRelease error")
-        } catch let error as AppUpdateCheckError {
-            XCTAssertEqual(error, .noPublishedRelease)
         }
     }
 
@@ -487,46 +619,85 @@ final class AppUpdateTests: XCTestCase {
     }
 
     private func makeRelease(_ version: String) -> AppUpdateRelease {
-        let parsed = AppVersion(version)!
-        return AppUpdateRelease(
-            version: parsed,
-            tagName: "v\(parsed.string)",
-            releasePageURL: URL(string: "https://github.com/minhtu2501/tally/releases/tag/v\(parsed.string)")!,
-            dmgURL: URL(string: "https://github.com/minhtu2501/tally/releases/download/v\(parsed.string)/Tally-\(parsed.string).dmg")!,
-            checksumURL: URL(string: "https://github.com/minhtu2501/tally/releases/download/v\(parsed.string)/Tally-\(parsed.string).dmg.sha256")!,
-            dmgFileName: "Tally-\(parsed.string).dmg",
-            checksumFileName: "Tally-\(parsed.string).dmg.sha256"
-        )
+        AppUpdateRelease.githubRelease(version: AppVersion(version)!)
     }
 
-    private func makeReleaseJSON(
-        tag: String,
-        draft: Bool = false,
-        prerelease: Bool = false,
-        includeDMG: Bool = true,
-        includeChecksum: Bool = true,
-        scheme: String = "https"
-    ) -> String {
-        let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-        var assets: [String] = []
-        if includeDMG {
-            assets.append("""
-            {"name":"Tally-\(version).dmg","browser_download_url":"\(scheme)://github.com/minhtu2501/tally/releases/download/\(tag)/Tally-\(version).dmg"}
-            """)
+    private func assertRedirectError(
+        statusCode: Int,
+        location: String?,
+        expected: AppUpdateCheckError,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        let source = GitHubReleaseSource { request in
+            let headers = location.map { ["Location": $0] }
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: statusCode,
+                httpVersion: nil,
+                headerFields: headers
+            )!
+            return (Data(), response)
         }
-        if includeChecksum {
-            assets.append("""
-            {"name":"Tally-\(version).dmg.sha256","browser_download_url":"\(scheme)://github.com/minhtu2501/tally/releases/download/\(tag)/Tally-\(version).dmg.sha256"}
-            """)
+        do {
+            _ = try await source.fetchLatestRelease()
+            XCTFail("Expected \(expected) for status \(statusCode), location \(String(describing: location))", file: file, line: line)
+        } catch let error as AppUpdateCheckError {
+            XCTAssertEqual(error, expected, "Mismatch for status \(statusCode), location \(String(describing: location))", file: file, line: line)
+        } catch {
+            XCTFail("Unexpected error \(error) for status \(statusCode), location \(String(describing: location))", file: file, line: line)
         }
-        return """
-        {
-          "tag_name": "\(tag)",
-          "html_url": "https://github.com/minhtu2501/tally/releases/tag/\(tag)",
-          "draft": \(draft ? "true" : "false"),
-          "prerelease": \(prerelease ? "true" : "false"),
-          "assets": [\(assets.joined(separator: ","))]
-        }
-        """
     }
+
+    private func makeStubDownloadClient(
+        handler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
+    ) -> LiveUpdateDownloadClient {
+        StubUpdateURLProtocol.setHandler(handler)
+        return LiveUpdateDownloadClient {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [StubUpdateURLProtocol.self]
+            return configuration
+        }
+    }
+}
+
+private final class StubUpdateURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    private static var handler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    static func setHandler(_ newHandler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)) {
+        lock.withLock { handler = newHandler }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.lock.withLock({ Self.handler }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            if (300..<400).contains(response.statusCode),
+               let location = response.value(forHTTPHeaderField: "Location"),
+               let redirectURL = URL(string: location) {
+                var redirectRequest = URLRequest(url: redirectURL)
+                redirectRequest.httpMethod = request.httpMethod
+                client?.urlProtocol(self, wasRedirectedTo: redirectRequest, redirectResponse: response)
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocolDidFinishLoading(self)
+                return
+            }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if !data.isEmpty {
+                client?.urlProtocol(self, didLoad: data)
+            }
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }

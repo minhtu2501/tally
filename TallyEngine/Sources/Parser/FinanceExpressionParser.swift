@@ -1,8 +1,6 @@
 import Foundation
 
 extension LineExpressionParser {
-    private static let financeMillionWords: Set<String> = ["tr", "triệu", "trieu"]
-    private static let financeBillionWords: Set<String> = ["tỷ", "tỉ", "ty"]
     private static let financeMonthWords: Set<String> = ["tháng", "thang", "month", "months"]
     private static let financeSingularMonthWords: Set<String> = ["tháng", "thang", "month"]
     private static let financeYearWords: Set<String> = ["năm", "nam", "year", "years"]
@@ -292,12 +290,12 @@ extension LineExpressionParser {
         case .word where token.spelling == "₫" && peek(1).map({ isNumber($0) || isInvalidAmount($0) }) == true:
             lexemes[cursor].highlight = .currency
             cursor += 1
-            let amount = parseFinanceNumericToken(diagnostic: &diagnostic)
+            let amount = parseFinanceNumericToken(diagnostic: &diagnostic, scaleContext: .financePrincipal)
             let scaled = parseFinanceScaleSuffix(of: amount, hasLeadingCurrency: true)
             return spanning(.money(scaled, currencyCode: "VND"), from: token.range, through: scaled.range)
         case .number:
-            let amount = parseNumber()
-            return parseFinanceAmountSuffix(of: amount)
+            let parsed = parseNumberWithScale(context: .financePrincipal)
+            return parseFinanceAmountSuffix(of: parsed)
         case .invalid where token.startsWithAmount:
             let amount = parseFinanceNumericToken(diagnostic: &diagnostic)
             return parseFinanceAmountSuffix(of: amount)
@@ -327,9 +325,12 @@ extension LineExpressionParser {
         return false
     }
 
-    private mutating func parseFinanceNumericToken(diagnostic: inout Diagnostic?) -> Expression {
+    private mutating func parseFinanceNumericToken(
+        diagnostic: inout Diagnostic?,
+        scaleContext: VietnameseAmountContext = .ordinary
+    ) -> Expression {
         if let token = current, isNumber(token) {
-            return parseNumber()
+            return parseNumberWithScale(context: scaleContext).expression
         }
         let token = lexemes[cursor]
         if case let .invalid(reason) = token.kind, diagnostic == nil {
@@ -339,8 +340,27 @@ extension LineExpressionParser {
         return Expression(kind: .number(0, scale: .unscaled), range: token.range)
     }
 
-    /// Reads optional Vietnamese finance scale (`tr`, `triệu`, `tỷ`, `tỉ`) and/or explicit currency/ticker
-    /// following a numeric or parenthesized principal.
+    /// Reads optional explicit currency/ticker after a numeric finance principal that may already have
+    /// consumed a Vietnamese scale (`tr`, `triệu`, `tỷ`, `tỉ`, `nghìn`, `ngàn`, `củ`, `cành`, shorthand, or `rưỡi`).
+    private mutating func parseFinanceAmountSuffix(of parsed: ParsedNumber) -> Expression {
+        let base = parsed.expression
+        if parsed.usedVietnameseScale {
+            if let currencyToken = current, currencyToken.isWord,
+               let explicitCode = Self.currencyCode(for: currencyToken.spelling) {
+                lexemes[cursor].highlight = .currency
+                cursor += 1
+                return spanning(.money(base, currencyCode: explicitCode), from: base.range, through: currencyToken.range)
+            }
+            for scaleIndex in parsed.vietnameseScaleIndices {
+                lexemes[scaleIndex].highlight = .currency
+            }
+            return Expression(kind: .money(base, currencyCode: "VND"), range: base.range)
+        }
+        return parseFinanceAmountSuffix(of: base)
+    }
+
+    /// Reads optional Vietnamese finance scale (`tr`, `triệu`, `tỷ`, `tỉ`, `nghìn`, `ngàn`, `củ`, `cành`)
+    /// and/or explicit currency/ticker following an unscaled, invalid, or parenthesized principal.
     private mutating func parseFinanceAmountSuffix(of base: Expression) -> Expression {
         if let token = current, case let .ticker(ticker) = token.kind {
             cursor += 1
@@ -356,10 +376,10 @@ extension LineExpressionParser {
         }
 
         if !isAlreadyScaled, let scaleToken = current, scaleToken.isWord,
-           let scaleMultiplier = Self.financeScaleMultiplier(for: scaleToken.spelling) {
+           let scale = Self.vietnameseScale(for: scaleToken.spelling) {
             let scaleIndex = cursor
             cursor += 1
-            let scaled = applyFinanceScale(base, multiplier: scaleMultiplier, through: scaleToken.range)
+            let scaled = applyFinanceScale(base, scale: scale, through: scaleToken.range)
 
             if let currencyToken = current, currencyToken.isWord,
                let explicitCode = Self.currencyCode(for: currencyToken.spelling) {
@@ -369,7 +389,7 @@ extension LineExpressionParser {
                 return spanning(.money(scaled, currencyCode: explicitCode), from: base.range, through: currencyToken.range)
             }
 
-            // `tr`, `triệu`, `tỷ`, `tỉ` without another explicit currency denote VND in finance phrases.
+            // Vietnamese scale units without another explicit currency denote VND in finance phrases.
             lexemes[scaleIndex].highlight = .currency
             return spanning(.money(scaled, currencyCode: "VND"), from: base.range, through: scaleToken.range)
         }
@@ -387,20 +407,73 @@ extension LineExpressionParser {
     private mutating func parseFinanceScaleSuffix(of base: Expression, hasLeadingCurrency: Bool) -> Expression {
         if case let .number(_, scale) = base.kind, scale != .unscaled { return base }
         guard let scaleToken = current, scaleToken.isWord,
-              let scaleMultiplier = Self.financeScaleMultiplier(for: scaleToken.spelling) else {
+              let scale = Self.vietnameseScale(for: scaleToken.spelling) else {
             return base
         }
         lexemes[cursor].highlight = hasLeadingCurrency ? .number : .currency
         cursor += 1
-        return applyFinanceScale(base, multiplier: scaleMultiplier, through: scaleToken.range)
+        return applyFinanceScale(base, scale: scale, through: scaleToken.range)
     }
 
-    private func applyFinanceScale(_ base: Expression, multiplier: Decimal, through endRange: SourceRange) -> Expression {
-        if case let .number(amount, .unscaled) = base.kind, multiplier == 1_000_000 {
-            return spanning(.number(amount, scale: .million), from: base.range, through: endRange)
+    private func applyFinanceScale(_ base: Expression, scale: NumberScale, through endRange: SourceRange) -> Expression {
+        if case let .number(amount, .unscaled) = base.kind {
+            return spanning(.number(amount, scale: scale), from: base.range, through: endRange)
         }
-        let factor = Expression(kind: .number(multiplier, scale: .unscaled), range: endRange)
+        let factor = Expression(kind: .number(scale.multiplier, scale: .unscaled), range: endRange)
         return spanning(.binary(.multiply, left: base, right: factor), from: base.range, through: endRange)
+    }
+
+    /// True when the token at `index` can begin the next slot after a finance principal
+    /// (currency, monthly deposit qualifier, rate, or term).
+    func isValidFinancePrincipalFollower(at index: Int) -> Bool {
+        guard index < codeEnd else { return false }
+        let token = lexemes[index]
+        let nextToken = index + 1 < codeEnd ? lexemes[index + 1] : nil
+
+        if token.isTicker { return true }
+        if token.isWord, Self.currencyCode(for: token.spelling) != nil { return true }
+
+        if token.grammarText == "/", let period = nextToken, period.isWord,
+           Self.financeSingularMonthWords.contains(Self.normalizedFinanceWord(period.spelling)) {
+            return true
+        }
+        if token.isWord, ["mỗi", "moi"].contains(Self.normalizedFinanceWord(token.spelling)),
+           let period = nextToken, period.isWord,
+           Self.financeSingularMonthWords.contains(Self.normalizedFinanceWord(period.spelling)) {
+            return true
+        }
+
+        if token.isWord {
+            let normalized = Self.normalizedFinanceWord(token.spelling)
+            if normalized == "lãi" || normalized == "lai" || normalized == "trong" {
+                return true
+            }
+            if (normalized == "kỳ" || normalized == "ky"),
+               let second = nextToken, second.isWord,
+               ["hạn", "han"].contains(Self.normalizedFinanceWord(second.spelling)) {
+                return true
+            }
+            if LineReference.target(of: token.spelling) != nil {
+                return true
+            }
+        }
+
+        if token.grammarText == "(" { return true }
+
+        var valueIndex = index
+        if ["+", "-", "−"].contains(token.grammarText) {
+            valueIndex += 1
+        }
+        guard valueIndex < codeEnd else { return false }
+        let valueToken = lexemes[valueIndex]
+        if valueToken.grammarText == "(" { return true }
+        guard isNumber(valueToken) || isInvalidAmount(valueToken) else { return false }
+        let afterValue = valueIndex + 1 < codeEnd ? lexemes[valueIndex + 1] : nil
+        if afterValue?.grammarText == "%" { return true }
+        if let unit = afterValue, unit.isWord, Self.financeTermUnit(for: unit.spelling) != nil {
+            return true
+        }
+        return false
     }
 
     private mutating func tryParseFinanceRate(depth: Int) -> ParsedRate? {
@@ -570,14 +643,7 @@ extension LineExpressionParser {
     }
 
     private static func normalizedFinanceWord(_ spelling: String) -> String {
-        spelling.precomposedStringWithCanonicalMapping.lowercased().precomposedStringWithCanonicalMapping
-    }
-
-    private static func financeScaleMultiplier(for spelling: String) -> Decimal? {
-        let normalized = normalizedFinanceWord(spelling)
-        if financeMillionWords.contains(normalized) { return 1_000_000 }
-        if financeBillionWords.contains(normalized) { return 1_000_000_000 }
-        return nil
+        normalizedVietnameseWord(spelling)
     }
 
     private static func financeTermUnit(for spelling: String) -> FinanceTermUnit? {

@@ -204,7 +204,7 @@ final class AppUpdateController {
     }
 
     /// Checks for updates automatically if enabled and at least 24 hours have passed since the last check.
-    /// Silent on failure (offline, rate-limited, etc.) and hides versions the user skipped.
+    /// Silent on failure (offline, network error, etc.) and hides versions the user skipped.
     @discardableResult
     func checkAutomaticallyIfDue() async -> Bool {
         guard isAutomaticCheckDue() else { return false }
@@ -392,10 +392,6 @@ final class AppUpdateController {
                     // Never offer a downgrade or reinstall of the same version.
                     self.state = .upToDate(version: self.currentVersion, manual: manual)
                 }
-            } catch AppUpdateCheckError.payload(.draftRelease), AppUpdateCheckError.payload(.prerelease) {
-                self.preferences.lastUpdateCheckDate = timestamp
-                self.lastAutomaticFailureDate = nil
-                self.state = manual ? .upToDate(version: self.currentVersion, manual: true) : .idle
             } catch {
                 if manual {
                     self.state = .checkFailed(message: error.localizedDescription)

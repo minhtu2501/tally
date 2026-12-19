@@ -112,6 +112,7 @@ final class TagTests: XCTestCase {
             ("Ăn trưa 2 x 50K", "100.000"), ("Taxi đi về 120K + 30K", "150.000"), ("Ăn tối (300K + 50K)", "350.000"),
             ("- Ăn tối 300K", "300.000"), ("Trà sữa/cafe 120K", "120.000"), ("Quà, hoa ₫50.000", "50.000 ₫"),
             ("Khách sạn 20 USD to VND", "522.397,8 ₫"), ("Cafe: sáng nay 80K", "80.000"), ("Ăn tối 300K (đã trả)", "300.000"),
+            ("Ăn tối 150tr", "150.000.000"),
         ] {
             XCTAssertEqual(try shown(line + " #an", vietnamese).last, expected, line)
             XCTAssertEqual(try shown(line + " #an\n#an total", vietnamese).last, expected, line)
@@ -120,7 +121,7 @@ final class TagTests: XCTestCase {
     }
 
     func testAmbiguousTaggedLinesShowNothing() throws {
-        for line in ["Phòng 2 300K", "Cà phê 2 ly 80K", "Ăn tối 150tr", "Ăn tối", "Taxi 120K đã trả", "2 người ăn 300K", "Taxi - 120K",
+        for line in ["Phòng 2 300K", "Cà phê 2 ly 80K", "Ăn tối 5kgs", "Ăn tối", "Taxi 120K đã trả", "2 người ăn 300K", "Taxi - 120K",
                      "Bữa tối = 300K", "Taxi $50", "Ăn tối 1,5.3", "Ăn 5 / 0", "Tiệc 5 người"] {
             let result = try XCTUnwrap(evaluate(line + " #an", vietnamese).last)
             XCTAssertFalse(isError(result) || isValue(result), "\(line): \(result.kind)")
