@@ -21,7 +21,7 @@ struct TallyWindow: View {
         .frame(minWidth: 520, minHeight: 370)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                NotesMenuButton(library: library, theme: theme, rename: workspace.rename.begin, delete: workspace.requestDelete)
+                NotesMenuButton(workspace: workspace, theme: theme, rename: workspace.rename.begin, delete: workspace.requestDelete)
             }
             ToolbarItem(placement: .primaryAction) {
                 NoteSearchButton(workspace: workspace, theme: theme)
@@ -173,6 +173,7 @@ struct TallyWindow: View {
             savedAndRates
             if let coins = workspace.coinStatus { CoinStatusLine(status: coins) }
             if let stocks = workspace.stockStatus { StockStatusLine(status: stocks) }
+            if let gold = workspace.goldStatus { GoldStatusLine(status: gold) }
         }
         .font(.caption)
         .foregroundStyle(.dimmed)
@@ -188,7 +189,9 @@ struct TallyWindow: View {
             } else if library.selected != nil, !library.hasUnsavedNotes {
                 Label("Saved on this Mac", systemImage: "checkmark.circle")
             }
+            // Drawn over the space between the two, so nothing in the footer moves when it comes and goes.
             Spacer()
+                .overlay { SelectionTotalReadout(workspace: workspace, surface: .workspace) }
             Button {
                 showRates.toggle()
             } label: {
@@ -247,6 +250,18 @@ struct TallyWindow: View {
             Text("Stocks on HNX and UPCoM come from VNDirect, and others from Yahoo Finance. Both are unofficial and may be delayed. Each ticker typed with $ in the open note is sent to the one that has it.")
                 .foregroundStyle(.dimmed)
                 .fixedSize(horizontal: false, vertical: true)
+            if let gold = workspace.goldStatus {
+                Divider()
+                Text(gold.title).font(.headline)
+                Text("From \(gold.credit)").foregroundStyle(.dimmed)
+                if let error = workspace.goldError {
+                    Text("Gold refresh failed. \(error)").foregroundStyle(.dimmed)
+                }
+                if !gold.missing.isEmpty { Text(gold.detail).foregroundStyle(.dimmed) }
+                Text("Gold prices are PNJ's listed prices for SJC bars and 999.9 rings, from its public price board. It is unofficial and may be delayed.")
+                    .foregroundStyle(.dimmed)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Link("Data sources and privacy", destination: URL(string: "https://github.com/minhtu2501/tally#data-sources-and-privacy")!)
             Button("Refresh Rates") {
                 workspace.refreshRates()

@@ -56,9 +56,22 @@ public struct CalendarDateEvaluator: DateEvaluating {
                 calendar.timeZone = explicitZone
             }
             guard let day = GregorianDay.parse(text, calendar: calendar) else {
+                var utc = Calendar(identifier: .gregorian)
+                utc.timeZone = .gmt
+                // A real date that this time zone skipped, as 2011-12-30 in Samoa.
+                if let skipped = GregorianDay.parse(text, calendar: utc) {
+                    let parts = utc.dateComponents([.year, .month, .day], from: skipped)
+                    throw Diagnostic(message: "\(parts.day!)/\(parts.month!)/\(parts.year!) is not a day in this time zone.")
+                }
                 throw Diagnostic(message: "Invalid date \(text). Use YYYY-MM-DD.")
             }
             return ZonedDate(instant: day, timeZone: calendar.timeZone)
+        case let .lunar(day, month, year, isLeap):
+            let today = LunarCalendar.dayNumber(of: ZonedDate(instant: now, timeZone: zone))
+            let found = try LunarCalendar.day(ofLunar: day, month: month, isLeap: isLeap, year: year, from: today)
+            return try LunarCalendar.date(ofDay: found, in: zone)
+        case let .tet(year):
+            return try resolve(.lunar(day: 1, month: 1, year: year, isLeap: false), now: now, timeZones: timeZones)
         }
     }
 

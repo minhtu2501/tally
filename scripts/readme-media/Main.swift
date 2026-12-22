@@ -1,4 +1,5 @@
 import AppKit
+import TallyEngine
 
 /// Draws the pictures in the README. Run `scripts/render-readme-media.sh`, which builds this with the
 /// app's own sources. Every note here is invented.
@@ -6,7 +7,8 @@ import AppKit
 @MainActor
 enum Main {
     static let scenes: [String: () -> Void] = [
-        "hero": hero, "vietnamese": vietnamese, "search": search, "settings": settings,
+        "hero": hero, "vietnamese": vietnamese, "selection-total": selectionTotal, "template": template,
+        "salary-hover": salaryHover, "search": search, "settings": settings,
         "copy-as-image": copyAsImage, "update-available": updateAvailable,
         "themes": themes, "quick-notepad": quickNotepad, "trip": trip, "reference": reference, "prices": prices,
     ]
@@ -28,19 +30,17 @@ enum Main {
             room x nights #an
             Dinner: 72 USD #lan
             Coffee 18.50 USD #an
-
-            #an total
-            #lan total
-            line8 + line9
-            line10 / 3
+            split #an #lan #minh
 
             15% of 72 USD  // tip
+            line9 + line5
             0.5 BTC to VND
             100 $FPT
+            2 chỉ vàng
             26 km to miles
             """
         for dark in [false, true] {
-            let stage = Stage(title: "Weekend trip", text: note, size: NSSize(width: 820, height: 506), dark: dark, samplePrices: true)
+            let stage = Stage(title: "Weekend trip", text: note, size: NSSize(width: 820, height: 520), dark: dark, samplePrices: true)
             write(shadowed(stage.image()), to: "tally-\(dark ? "dark" : "light").png")
         }
     }
@@ -48,26 +48,63 @@ enum Main {
     static func vietnamese() {
         let note = """
             # Kế hoạch tài chính
-            vay 500tr lãi 9% 20 năm
+            vay 1 tỷ 2 lãi 9% 20 năm
             tổng lãi vay 500tr 9% 20 năm
             trả góp 24tr 0% 12 tháng
-            lãi đơn 100tr 6% 6 tháng
             gửi 200tr 6% 3 năm
-            lãi kép 100tr 6% 3 năm
             góp 5tr/tháng 8% 10 năm
 
-            cafe = 40 x 25500 vnd
+            lương gross 30tr 1 phụ thuộc
+            lương net 25tr vùng 2
             1tr2 / 5 - 10%
             2 triệu rưỡi + 300K
             18 củ + 2 củ - 4 củ rưỡi
-            1 tỷ 2 * 30%
-            chi = 3,2(sieuthi) + 5(xangxe)
             Tạm ứng: 150tr
+            1250000 bằng chữ
+            21/12/2026 âm lịch
             Mình gửi bảng tính dự kiến nhé:
             """
         for dark in [false, true] {
-            let stage = Stage(title: "Kế hoạch tài chính", text: note, size: NSSize(width: 760, height: 432), dark: dark, resultsWidth: 235)
+            let stage = Stage(title: "Kế hoạch tài chính", text: note, size: NSSize(width: 760, height: 480), dark: dark, resultsWidth: 255)
             write(shadowed(stage.image()), to: "vietnamese-notes-\(dark ? "dark" : "light").png")
+        }
+    }
+
+    static func selectionTotal() {
+        let note = """
+            # Monthly expenses
+            Rent: 1200 USD
+            Groceries: 280 USD
+            Utilities: 145 USD
+            Internet: 75 USD
+            total
+
+            Coffee: 42 USD
+            """
+        for dark in [false, true] {
+            let stage = Stage(title: "Monthly expenses", text: note, size: NSSize(width: 760, height: 422), dark: dark)
+            stage.select(from: "Groceries: 280 USD", through: "Internet: 75 USD")
+            write(shadowed(stage.image()), to: "selection-total-\(dark ? "dark" : "light").png")
+        }
+    }
+
+    static func template() {
+        for dark in [false, true] {
+            let stage = Stage(title: "Untitled", text: "", size: NSSize(width: 760, height: 472), dark: dark, resultsWidth: 235, samplePrices: true)
+            stage.openTemplate(NoteTemplates.gold)
+            write(shadowed(stage.image()), to: "template-\(dark ? "dark" : "light").png")
+        }
+    }
+
+    static func salaryHover() {
+        let note = """
+            # Tính lương tháng
+            lương gross 30tr 1 phụ thuộc
+            lương net 25tr vùng 2
+            """
+        for dark in [false, true] {
+            let stage = Stage(title: "Tính lương tháng", text: note, size: NSSize(width: 760, height: 540), dark: dark, resultsWidth: 235)
+            write(shadowed(stage.imageWithResultTooltip("26.592.500 ₫")), to: "salary-hover-\(dark ? "dark" : "light").png")
         }
     }
 
@@ -112,11 +149,18 @@ enum Main {
         let gapY = 20.0
         let pad = 24.0
         let makeUpToDate = Stage.makeStaticUpdateController(
-            currentVersion: "1.4.1", latestVersion: "1.4.1", checkDate: sampleDate
+            currentVersion: "1.5.0", latestVersion: "1.5.0", checkDate: sampleDate
         )
         for dark in [false, true] {
             let general = Stage.settingsImage(tab: .general, dark: dark)
             let editor = Stage.settingsImage(tab: .editor, dark: dark)
+            let transfers = Stage.settingsImage(tab: .transfers, dark: dark, configure: { workspace in
+                workspace.preferences.transferBankBIN = "970436"
+                workspace.preferences.transferAccountNumber = "0012345678999"
+                workspace.preferences.transferHolderName = "NGUYEN VAN AN"
+                workspace.preferences.transferTag = "#an"
+                workspace.preferences.addsTransferCodes = true
+            })
             let backups = Stage.settingsImage(tab: .backups, dark: dark, configure: { workspace in
                 workspace.preferences.backupEnabled = true
                 workspace.preferences.backupFolderPath = "~/Dropbox/Tally Backups"
@@ -130,15 +174,19 @@ enum Main {
             func ptSize(_ image: CGImage) -> NSSize {
                 NSSize(width: Double(image.width) / 2, height: Double(image.height) / 2)
             }
-            let raw = [general, editor, backups, updates].map(ptSize)
+            let images = [general, editor, transfers, backups, updates]
+            let raw = images.map(ptSize)
             let rowWidth = max(raw[0].width + raw[1].width, raw[2].width + raw[3].width)
             let scale = (820 - 2 * pad - gapX) / rowWidth
             let scaled = raw.map { NSSize(width: $0.width * scale, height: $0.height * scale) }
-            let topRowHeight = max(scaled[0].height, scaled[1].height)
-            let bottomRowHeight = max(scaled[2].height, scaled[3].height)
-            let canvas = NSSize(width: 820, height: topRowHeight + bottomRowHeight + gapY + 2 * pad)
-            let bottomTopY = pad + bottomRowHeight + 4
-            let topTopY = bottomTopY + gapY + topRowHeight
+            let row1Height = max(scaled[0].height, scaled[1].height)
+            let row2Height = max(scaled[2].height, scaled[3].height)
+            let row3Height = scaled[4].height
+            let canvas = NSSize(width: 820, height: row1Height + row2Height + row3Height + 2 * gapY + 2 * pad)
+            let row3TopY = pad + row3Height + 4
+            let row2TopY = row3TopY + gapY + row2Height
+            let row1TopY = row2TopY + gapY + row1Height
+            let row3X = (820 - scaled[4].width) / 2
 
             write(.draw(canvas) {
                 NSGraphicsContext.current!.imageInterpolation = .high
@@ -149,10 +197,11 @@ enum Main {
                 shadow.set()
 
                 let placements: [(CGImage, NSSize, NSRect)] = [
-                    (general, raw[0], NSRect(x: pad, y: topTopY - scaled[0].height, width: scaled[0].width, height: scaled[0].height)),
-                    (editor, raw[1], NSRect(x: pad + scaled[0].width + gapX, y: topTopY - scaled[1].height, width: scaled[1].width, height: scaled[1].height)),
-                    (backups, raw[2], NSRect(x: pad, y: bottomTopY - scaled[2].height, width: scaled[2].width, height: scaled[2].height)),
-                    (updates, raw[3], NSRect(x: pad + scaled[2].width + gapX, y: bottomTopY - scaled[3].height, width: scaled[3].width, height: scaled[3].height)),
+                    (general, raw[0], NSRect(x: pad, y: row1TopY - scaled[0].height, width: scaled[0].width, height: scaled[0].height)),
+                    (editor, raw[1], NSRect(x: pad + scaled[0].width + gapX, y: row1TopY - scaled[1].height, width: scaled[1].width, height: scaled[1].height)),
+                    (transfers, raw[2], NSRect(x: pad, y: row2TopY - scaled[2].height, width: scaled[2].width, height: scaled[2].height)),
+                    (backups, raw[3], NSRect(x: pad + scaled[2].width + gapX, y: row2TopY - scaled[3].height, width: scaled[3].width, height: scaled[3].height)),
+                    (updates, raw[4], NSRect(x: row3X, y: row3TopY - scaled[4].height, width: scaled[4].width, height: scaled[4].height)),
                 ]
                 for (image, originalSize, rect) in placements {
                     NSImage(cgImage: image, size: originalSize).draw(in: rect)
@@ -163,20 +212,21 @@ enum Main {
 
     static func copyAsImage() {
         let note = """
-            # Two nights for three
-            nights = 2
-            room = 84 USD
-            room x nights #an
-            Dinner: 72 USD #lan
-            Coffee 18.50 USD #an
-
-            #an total
-            #lan total
-            line8 + line9
-            line10 / 3
+            # Đi Đà Lạt
+            Xe khách: 900K #an
+            Homestay: 2tr4 #an
+            Ăn tối 650K #minh
+            Cà phê 250K #lan
+            total
+            chia đều #an #minh #lan
             """
+        let account = TransferAccount(
+            bankBIN: "970436", number: "0012345678999", holder: "NGUYEN VAN AN", tag: "#an"
+        )!
         for dark in [false, true] {
-            let png = Stage.exportedImagePNG(title: "Weekend trip", text: note, dark: dark)
+            let png = Stage.exportedImagePNG(
+                title: "Đi Đà Lạt", text: note, dark: dark, locale: Locale(identifier: "vi_VN"), transferAccount: account
+            )
             let rep = NSBitmapImageRep(data: png)!
             save(png, as: "copy-as-image-\(dark ? "dark" : "light").png", "\(rep.pixelsWide) × \(rep.pixelsHigh)")
         }
@@ -194,7 +244,7 @@ enum Main {
             """
         let sampleDate = ISO8601DateFormatter().date(from: "2025-01-01T09:00:00Z")!
         let makeUpdate = Stage.makeStaticUpdateController(
-            currentVersion: "1.4.1", latestVersion: "1.5.0", checkDate: sampleDate
+            currentVersion: "1.5.0", latestVersion: "1.6.0", checkDate: sampleDate
         )
         for dark in [false, true] {
             let stage = Stage(
@@ -243,13 +293,13 @@ enum Main {
     static let animationSize = NSSize(width: 680, height: 422)
 
     static func trip() {
-        let stage = Stage(title: "Đà Lạt", text: "", size: animationSize, fontSize: 18)
+        let stage = Stage(title: "Đà Lạt", text: "", size: NSSize(width: 680, height: 446), fontSize: 18)
         var film = Film()
         film.add(stage.image(), seconds: 0.4)
-        for line in ["# Đi Đà Lạt\n", "Xe khách 640K #an\n", "Phòng: 2 x 450K #lan\n", "Ăn tối 520K #an\n", "Cafe: 135K #lan\n", "\n", "#an total\n", "#lan total"] {
+        for line in ["# Đi Đà Lạt\n", "Xe khách 900K #an\n", "Homestay: 2tr4 #minh\n", "Ăn tối 650K #lan\n", "Cà phê 250K #an\n", "\n", "#an total\n", "chia đều #an #minh #lan"] {
             type(line, on: stage, &film, pause: 0.25)
         }
-        film.add(stage.image(), seconds: 2.4)
+        film.add(stage.image(), seconds: 2.6)
         write(film, to: "group-trip.gif")
     }
 
@@ -295,10 +345,10 @@ enum Main {
     }
 
     static func prices() {
-        let stage = Stage(title: "Savings", text: "", size: animationSize, fontSize: 18, samplePrices: true)
+        let stage = Stage(title: "Savings", text: "", size: NSSize(width: 680, height: 472), fontSize: 18, samplePrices: true)
         var film = Film()
         film.add(stage.image(), seconds: 0.4)
-        for line in ["BTC to USD", "$FPT", "", "0.5 BTC to VND", "100 $FPT", "10 $AAPL to VND", "total"] {
+        for line in ["BTC to USD", "$FPT", "", "0.5 BTC to VND", "100 $FPT", "10 $AAPL to VND", "2 chỉ vàng", "total"] {
             type(line, on: stage, &film, pause: 0)
             stage.waitForPriceStatus()
             film.add(stage.image(), seconds: line.isEmpty ? 0.1 : line == "total" ? 2.6 : 0.5)

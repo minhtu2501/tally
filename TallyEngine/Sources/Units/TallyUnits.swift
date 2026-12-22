@@ -9,8 +9,7 @@ public struct TallyUnits: UnitProviding {
     }
 
     public func convert(_ amount: Decimal, from source: Unit, to destination: Unit) throws -> Decimal {
-        guard let from = Self.symbols[source.symbol], from.unit == source,
-              let to = Self.symbols[destination.symbol], to.unit == destination else {
+        guard let from = Self.definition(of: source), let to = Self.definition(of: destination) else {
             throw Diagnostic(message: "Unknown unit")
         }
         guard source.dimension == destination.dimension else {
@@ -116,6 +115,17 @@ public struct TallyUnits: UnitProviding {
         .init("GiB", .data, 8_589_934_592, ["gibibyte", "gibibytes"]),
         .init("TiB", .data, 8_796_093_022_208, ["tebibyte", "tebibytes"]),
     ]
+
+    private static func definition(of unit: Unit) -> Definition? {
+        guard let definition = symbols[unit.symbol] ?? goldWeights[unit.symbol], definition.unit == unit else { return nil }
+        return definition
+    }
+
+    /// The result of `50tr sang chỉ vàng` converts to other weights, as `prev to g`. These words are never
+    /// read as units on their own, so `3 cây bút` stays a note.
+    private static let goldWeights = Dictionary(uniqueKeysWithValues: GoldWeight.allCases.map {
+        ($0.rawValue, Definition($0.rawValue, .mass, $0.grams, []))
+    })
 
     private static let symbols = Dictionary(uniqueKeysWithValues: definitions.map { ($0.unit.symbol, $0) })
 

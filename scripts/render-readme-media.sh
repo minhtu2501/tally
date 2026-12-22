@@ -20,7 +20,7 @@ trap 'rm -rf -- "$work"' EXIT
 
 scenes=("$@")
 if [[ ${#scenes[@]} -eq 0 ]]; then
-    scenes=(hero vietnamese search settings copy-as-image update-available trip reference prices themes quick-notepad)
+    scenes=(hero vietnamese selection-total template salary-hover search settings copy-as-image update-available trip reference prices themes quick-notepad)
 fi
 
 sources() { find "$@" -name '*.swift' ! -name TallyApp.swift -print0; }
@@ -38,11 +38,12 @@ sources Tally scripts/readme-media | xargs -0 xcrun swiftc -O -wmo -parse-as-lib
 profile="(version 1)(allow default)(deny network-outbound (remote ip))
 (deny file-read* file-write* (subpath \"$HOME/Library/Application Support/Tally\"))"
 mkdir "$work/notes"
+sample_timestamp=${TALLY_MEDIA_TIMESTAMP:-$(date -u +"%Y-%m-%dT%H:%M:%SZ")}
 for scene in "${scenes[@]}"; do
     echo "==> $scene"
     # Number formats follow the Region, so Vietnamese notes are drawn with a Vietnamese one.
     region=en_US
-    [[ "$scene" == trip || "$scene" == vietnamese ]] && region=vi_VN
-    TZ=UTC TALLY_MEDIA_WORK="$work/notes" sandbox-exec -p "$profile" "$work/render" "$scene" "$output" \
+    [[ "$scene" == trip || "$scene" == vietnamese || "$scene" == copy-as-image || "$scene" == template || "$scene" == salary-hover ]] && region=vi_VN
+    TZ=UTC TALLY_MEDIA_WORK="$work/notes" TALLY_MEDIA_TIMESTAMP="$sample_timestamp" sandbox-exec -p "$profile" "$work/render" "$scene" "$output" \
         -AppleLocale "$region" -AppleLanguages "(en)" -AppleInterfaceStyle Light -NSTextInsertionPointBlinkPeriodOn 1000000
 done

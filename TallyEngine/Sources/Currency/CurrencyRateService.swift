@@ -92,7 +92,7 @@ public actor CurrencyRateService {
         for endpoint in Self.endpoints {
             try Task.checkCancellation()
             do {
-                let (data, response) = try await transport(PriceRequest.make(endpoint))
+                let (data, response) = try await PriceRequest.answer(to: PriceRequest.make(endpoint), through: transport)
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                     throw URLError(.badServerResponse)
                 }

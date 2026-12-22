@@ -24,6 +24,7 @@ extension LineExpressionParser {
     enum VietnameseAmountContext {
         case ordinary
         case financePrincipal
+        case salaryAmount
     }
 
     struct ParsedNumber {
@@ -316,6 +317,8 @@ extension LineExpressionParser {
             return isValidOrdinaryVietnameseScaleFollower(at: index)
         case .financePrincipal:
             return isValidFinancePrincipalFollower(at: index)
+        case .salaryAmount:
+            return isValidSalaryAmountFollower(at: index)
         }
     }
 
@@ -328,7 +331,7 @@ extension LineExpressionParser {
     /// - `as` (for `as a % of`),
     /// - `to` / `in` when followed by a currency (e.g. `₫2tr to USD`),
     /// - an explicit currency (`vnd`, `VND`, `₫`, `USD`, `EUR`, coins, ...) or stock ticker (`$FPT`).
-    private func isValidOrdinaryVietnameseScaleFollower(at index: Int) -> Bool {
+    func isValidOrdinaryVietnameseScaleFollower(at index: Int) -> Bool {
         guard index < codeEnd else { return true }
         let token = lexemes[index]
         let nextToken = index + 1 < codeEnd ? lexemes[index + 1] : nil
@@ -349,6 +352,10 @@ extension LineExpressionParser {
         }
         if (token.grammarText == "to" || token.grammarText == "in"),
            let destination = nextToken, destination.isWord, Self.currencyCode(for: destination.spelling) != nil {
+            return true
+        }
+        // `50tr sang chỉ vàng`
+        if ["to", "in", "sang"].contains(token.grammarText), goldPhrase(at: index + 1, needsWeight: goldNeedsWeight) != nil {
             return true
         }
         if token.isTicker { return true }

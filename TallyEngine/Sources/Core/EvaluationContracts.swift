@@ -16,12 +16,31 @@ public struct LineResult: Equatable, Sendable {
     public let references: [LineReference]
     /// The tickers written on this line and what is known about them, with or without a result.
     public let stocks: [StockLookup]
-    /// The value was worked out from a coin or stock price, so a fiat amount may be a tiny price worth showing in full.
+    /// The gold priced on this line and what is known about it, with or without a result.
+    public let gold: [GoldLookup]
+    /// The value was worked out from a coin, stock or gold price, so a fiat amount may be a tiny price worth showing in full.
     public let isMarketDerived: Bool
+    /// For a settle-up line such as `chia đều #an #minh`: the transfers it shows. Its value is one share.
+    public let settlement: Settlement?
+    /// For a lunar phrase: the lunar date it shows, and its hover. Its value stays the solar date.
+    public let lunar: LunarResult?
+    /// For a line that ends in `bằng chữ`: the words it shows. Its value stays the number.
+    public let words: AmountInWords?
+    /// For a line that ends in `bằng chữ` whose value has no words, such as `5 kg bằng chữ`: why. It shows its value.
+    public let wordsUnavailable: String?
+    /// The line adds up other lines, as `total`, `avg`, `#an total` and settle-up lines do, so it never
+    /// counts toward another total.
+    public let isAggregate: Bool
+    /// The line is a settle-up line, with or without a result.
+    public let isSettleUp: Bool
+    /// For a line that is a salary phrase such as `lương gross 30tr`: how its value was worked out.
+    public let salary: SalaryBreakdown?
 
     public init(line: SourceLine, kind: Kind, tokens: [Token] = [], emptyReason: String? = nil,
                 references: [LineReference] = [], isMarketDerived: Bool = false,
-                stocks: [StockLookup] = []) {
+                stocks: [StockLookup] = [], gold: [GoldLookup] = [], settlement: Settlement? = nil,
+                lunar: LunarResult? = nil, words: AmountInWords? = nil, wordsUnavailable: String? = nil,
+                isAggregate: Bool = false, isSettleUp: Bool = false, salary: SalaryBreakdown? = nil) {
         self.line = line
         self.kind = kind
         self.tokens = tokens
@@ -29,6 +48,14 @@ public struct LineResult: Equatable, Sendable {
         self.references = references
         self.isMarketDerived = isMarketDerived
         self.stocks = stocks
+        self.gold = gold
+        self.settlement = settlement
+        self.lunar = lunar
+        self.words = words
+        self.wordsUnavailable = wordsUnavailable
+        self.isAggregate = isAggregate
+        self.isSettleUp = isSettleUp
+        self.salary = salary
     }
 }
 
@@ -88,6 +115,7 @@ public struct EvaluationContext: Sendable {
     public let clock: any EvaluationClock
     public let timeZones: any TimeZoneProviding
     public let stocks: any StockPriceProviding
+    public let gold: any GoldPriceProviding
 
     public init(
         units: any UnitProviding,
@@ -95,7 +123,8 @@ public struct EvaluationContext: Sendable {
         dates: any DateEvaluating,
         clock: any EvaluationClock,
         timeZones: any TimeZoneProviding,
-        stocks: any StockPriceProviding = StockSnapshot()
+        stocks: any StockPriceProviding = StockSnapshot(),
+        gold: any GoldPriceProviding = GoldSnapshot()
     ) {
         self.units = units
         self.exchangeRates = exchangeRates
@@ -103,5 +132,6 @@ public struct EvaluationContext: Sendable {
         self.clock = clock
         self.timeZones = timeZones
         self.stocks = stocks
+        self.gold = gold
     }
 }

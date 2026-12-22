@@ -35,7 +35,7 @@ final class NoteRenameTests: XCTestCase {
         let workspace = TallyWorkspace(root: root, defaults: defaults, showsMenuBarItem: false)
         let note = try XCTUnwrap(workspace.library.selected)
         workspace.library.rename(note, to: "Tính lãi và trả góp")
-        let buttonHost = NSHostingView(rootView: NotesMenuButton(library: workspace.library, theme: .amber, rename: workspace.rename.begin))
+        let buttonHost = NSHostingView(rootView: NotesMenuButton(workspace: workspace, theme: .amber, rename: workspace.rename.begin))
         buttonHost.layoutSubtreeIfNeeded()
         XCTAssertGreaterThan(buttonHost.fittingSize.width, 60)
         XCTAssertEqual(workspace.library.selected?.title, "Tính lãi và trả góp")

@@ -42,6 +42,41 @@ extension StockPriceStatus {
     }
 }
 
+/// One line about the gold prices in the open note.
+struct GoldStatusLine: View {
+    let status: GoldPriceStatus
+
+    var body: some View {
+        Label("\(status.title) · \(status.credit)",
+              systemImage: status.isWorrying ? "clock.badge.exclamationmark" : "scalemass")
+            .lineLimit(1)
+            .help(status.detail)
+    }
+}
+
+extension GoldPriceStatus {
+    var credit: String { "\(sources.joined(separator: " and ")), unofficial" }
+
+    var title: String {
+        guard let updated else { return "No gold prices yet" }
+        let age = oldListing.map { $0.timeKind == .board ? " · board \($0.age) old" : " · unchanged for \($0.age)" }
+        return "\(isStale ? "Stale gold prices" : "Gold prices") · \(updated.formatted(date: .abbreviated, time: .shortened))\(age ?? "")"
+    }
+
+    var detail: String {
+        if !missing.isEmpty { return "No price for \(missing.joined(separator: ", "))" }
+        guard let oldListing else { return "Gold price status" }
+        return "The price \(oldListing.timeKind == .board ? "board was last updated" : "last changed") \(oldListing.age) ago"
+    }
+
+    /// Something keeps the prices from being current. A price that has not changed for a while is not that.
+    var isWorrying: Bool { isStale || !missing.isEmpty || oldListing?.timeKind == .board }
+}
+
+private extension GoldPriceStatus.OldListing {
+    var age: String { days == 1 ? "1 day" : "\(days) days" }
+}
+
 /// CoinGecko's API terms (4.3, https://www.coingecko.com/en/api_terms) ask for this wording, prominent,
 /// legible, and no smaller than 10 points.
 struct CoinGeckoCredit: View {

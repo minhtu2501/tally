@@ -15,12 +15,19 @@ struct NoteImageLine: Equatable, Sendable {
     let source: String
     let result: String?
     let highlights: [NoteImageHighlight]
+    /// The result in parts that may go on separate rows: a settle-up line's transfers, or the words of an
+    /// amount in words.
+    var resultParts: [String] = []
+    /// The parts are a settle-up line's transfers, `from→to amount`.
+    var resultIsTransfers = false
 }
 
 struct NoteImageDocument: Equatable, Sendable {
     let title: String
     let lines: [NoteImageLine]
     let isSelection: Bool
+    /// QR codes to draw below the text, when there are any.
+    var transfers: NoteImageTransfers? = nil
 }
 
 enum NoteImageSelection {
@@ -76,10 +83,12 @@ enum NoteImageSelection {
 enum NoteImageExporter {
     /// Evaluates the full notepad so variables, `prev`, totals, tags, and `lineN` match the editor,
     /// slices to `selection` when it spans at least one full line, and trims trailing blank lines.
+    /// With `transferAccount`, the last settle-up line in the image gets a QR code for each transfer to it.
     static func prepare(
         snapshot: NoteExportSnapshot,
         selection: NSRange?,
-        services: TallyEditor.Services
+        services: TallyEditor.Services,
+        transferAccount: TransferAccount? = nil
     ) throws -> NoteImageDocument {
         let sourceLines = SourceLine.split(snapshot.text)
         let lineResults: [LineResult]
@@ -100,17 +109,8 @@ enum NoteImageExporter {
             guard lineResult.line == sourceLine else {
                 throw NoteExportError.inconsistentEvaluation
             }
-            var formatted: String?
-            if case let .value(value) = lineResult.kind {
-                let text = services.formatter.format(
-                    value,
-                    locale: snapshot.locale,
-                    isMarketDerived: lineResult.isMarketDerived
-                )
-                if !text.isEmpty {
-                    formatted = text
-                }
-            }
+            let parts = lineResult.formattedParts(with: services.formatter, locale: snapshot.locale)
+            let formatted: String? = parts.isEmpty ? nil : parts.joined(separator: lineResult.partSeparator)
 
             let lineLength = sourceLine.text.utf16.count
             var highlights: [NoteImageHighlight] = []
@@ -129,7 +129,9 @@ enum NoteImageExporter {
                 number: sourceLine.number + 1,
                 source: sourceLine.text,
                 result: formatted,
-                highlights: highlights
+                highlights: highlights,
+                resultParts: parts,
+                resultIsTransfers: lineResult.settlement != nil
             ))
         }
 
@@ -150,7 +152,13 @@ enum NoteImageExporter {
             sliced.removeLast()
         }
 
-        return NoteImageDocument(title: normalizedTitle(snapshot.title), lines: sliced, isSelection: isSelection)
+        var document = NoteImageDocument(title: normalizedTitle(snapshot.title), lines: sliced, isSelection: isSelection)
+        if let transferAccount {
+            let exported = lineResults[selectedRange ?? 0...lineResults.count - 1]
+            let codes = transferAccount.codes(for: exported, title: snapshot.title, formatter: services.formatter, locale: snapshot.locale)
+            if !codes.isEmpty { document.transfers = NoteImageTransfers(account: transferAccount, codes: codes) }
+        }
+        return document
     }
 
     private static func normalizedTitle(_ rawTitle: String) -> String {
@@ -350,7 +358,12 @@ enum NoteImageRenderer {
         let digitWidth = ("0" as NSString).size(withAttributes: [.font: lineNumberFont]).width
         let lineNumberColumnWidth = ceil(lineNumberLeftPadding + CGFloat(digits) * digitWidth)
 
-        let maxResultTextWidth = document.lines.compactMap(\.result).reduce(CGFloat(0)) { widest, text in
+        // A settle-up line's transfers may take a row each.
+        let resultWidthTexts = document.lines.flatMap { line -> [String] in
+            guard let result = line.result else { return [] }
+            return line.resultIsTransfers && line.resultParts.count > 1 ? line.resultParts.map { $0 + Settlement.separator } : [result]
+        }
+        let maxResultTextWidth = resultWidthTexts.reduce(CGFloat(0)) { widest, text in
             max(widest, ceil((text as NSString).size(withAttributes: [.font: font]).width))
         }
         let minResultsWidth = max(144, floor(innerCardWidth * 0.25))
@@ -383,6 +396,12 @@ enum NoteImageRenderer {
         let joinedText = document.lines.map(\.source).joined(separator: "\n")
         let bodyStorage = NSTextStorage(string: joinedText, attributes: bodyBaseAttributes)
 
+        // A result too long for the column even in the smallest readable font, such as a settle-up line
+        // with several transfers or an amount in words, goes on several rows, and its line makes room for them.
+        let resultLabelWidth = max(20, resultsColumnWidth - 2 * resultHorizontalInset)
+        let resultRowAdvance = ceil(NSLayoutManager().defaultLineHeight(for: font)) + bodyLineSpacing
+        let resultRows = document.lines.map { Self.resultRows(for: $0, font: font, width: resultLabelWidth) }
+
         var lineStartOffsets: [Int] = []
         lineStartOffsets.reserveCapacity(document.lines.count)
         var runningUTF16 = 0
@@ -412,8 +431,26 @@ enum NoteImageRenderer {
         bodyLayout.addTextContainer(bodyContainer)
         bodyLayout.ensureLayout(for: bodyContainer)
 
+        // Lines whose result takes more rows than their text get room below for the rest.
+        bodyStorage.beginEditing()
+        for (index, rows) in resultRows.enumerated() where rows.count > 1 {
+            let length = document.lines[index].source.utf16.count + (index + 1 < document.lines.count ? 1 : 0)
+            let paragraphRange = NSRange(location: lineStartOffsets[index], length: length)
+            var textRows = 0
+            if length > 0 {
+                let glyphs = bodyLayout.glyphRange(forCharacterRange: paragraphRange, actualCharacterRange: nil)
+                bodyLayout.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, _, _ in textRows += 1 }
+            }
+            guard rows.count > max(1, textRows), length > 0 else { continue }
+            let paragraph = bodyParagraph.mutableCopy() as! NSMutableParagraphStyle
+            paragraph.paragraphSpacing = CGFloat(rows.count - max(1, textRows)) * resultRowAdvance
+            bodyStorage.addAttribute(.paragraphStyle, value: paragraph, range: paragraphRange)
+        }
+        bodyStorage.endEditing()
+        bodyLayout.ensureLayout(for: bodyContainer)
+
         let defaultLineHeight = ceil(bodyLayout.defaultLineHeight(for: font))
-        let bodyUsedHeight: CGFloat
+        var bodyUsedHeight: CGFloat
         if joinedText.isEmpty {
             bodyUsedHeight = defaultLineHeight
         } else {
@@ -424,20 +461,34 @@ enum NoteImageRenderer {
             }
             bodyUsedHeight = max(defaultLineHeight, ceil(bottom))
         }
+        // The last lines' result rows may reach below their text.
+        for (index, rows) in resultRows.enumerated() where rows.count > 1 && lineStartOffsets[index] < bodyStorage.length {
+            let glyph = bodyLayout.glyphIndexForCharacter(at: lineStartOffsets[index])
+            let top = bodyLayout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
+            bodyUsedHeight = max(bodyUsedHeight, ceil(top + CGFloat(rows.count) * resultRowAdvance))
+        }
 
         let bodyHeight = bodyTopPadding + bodyUsedHeight + bodyBottomPadding
-        let cardHeight = headerHeight + bodyHeight
+        let transferSection = document.transfers.map {
+            TransferCodeSection($0, width: innerCardWidth, palette: palette)
+        }
+        let cardHeight = headerHeight + bodyHeight + (transferSection?.height ?? 0)
         let totalHeight = ceil(outerPadding + cardHeight + outerPadding)
 
         let pixelWidth = Int(ceil(totalWidth * scale))
         let pixelHeight = Int(ceil(totalHeight * scale))
         guard pixelHeight <= configuration.maxPixelHeight else {
+            if let transferSection, Int(ceil((totalHeight - transferSection.height) * scale)) <= configuration.maxPixelHeight {
+                throw NoteExportError.transferCodesTooTall(pixelHeight: pixelHeight, maxPixelHeight: configuration.maxPixelHeight)
+            }
             throw NoteExportError.imageTooTall(
                 pixelHeight: pixelHeight,
                 maxPixelHeight: configuration.maxPixelHeight,
                 isSelection: document.isSelection
             )
         }
+
+        let transferCodes = try transferSection?.codeImages() ?? []
 
         // 4. Create 2x sRGB bitmap context and draw
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
@@ -512,6 +563,12 @@ enum NoteImageRenderer {
         NSRect(x: cardRect.minX, y: bodyRect.minY, width: cardRect.width, height: hairline).fill()
         NSRect(x: dividerX, y: bodyRect.minY, width: hairline, height: bodyRect.height).fill()
 
+        if let transferSection {
+            let sectionRect = NSRect(x: cardRect.minX, y: bodyRect.maxY, width: cardRect.width, height: transferSection.height)
+            NSRect(x: sectionRect.minX, y: sectionRect.minY, width: sectionRect.width, height: hairline).fill()
+            transferSection.draw(transferCodes, in: sectionRect, context: cgContext, scale: scale)
+        }
+
         // Body text glyphs
         let bodyTextOrigin = NSPoint(x: sourceX, y: bodyRect.minY + bodyTopPadding)
         let bodyGlyphRange = bodyLayout.glyphRange(for: bodyContainer)
@@ -527,7 +584,6 @@ enum NoteImageRenderer {
         let lineNumberRightX = cardRect.minX + lineNumberColumnWidth
         let resultColor = palette.result ?? palette.text
         let resultX = dividerX + resultHorizontalInset
-        let resultLabelWidth = max(20, resultsColumnWidth - 2 * resultHorizontalInset)
 
         let resultParagraph = NSMutableParagraphStyle()
         resultParagraph.alignment = .right
@@ -575,9 +631,16 @@ enum NoteImageRenderer {
             let numberWidth = numberAttributed.size().width
             numberAttributed.draw(with: NSRect(x: lineNumberRightX - numberWidth, y: rowBaselineY, width: 0, height: 0))
 
+            // An amount in words has one size on all its rows, as in the editor.
+            let wordsFont = line.resultIsTransfers ? nil : resultRows[index].map {
+                fittedResultFont(font, for: $0, width: resultLabelWidth)
+            }.min { $0.pointSize < $1.pointSize }
+
             // Result on the first visual row of this line
-            if let resultText = line.result, !resultText.isEmpty {
-                let fitted = fittedResultFont(font, for: resultText, width: resultLabelWidth)
+            for (row, resultText) in resultRows[index].enumerated() {
+                let rowTopY = rowTopY + CGFloat(row) * resultRowAdvance
+                let rowBaselineY = rowBaselineY + CGFloat(row) * resultRowAdvance
+                let fitted = wordsFont ?? fittedResultFont(font, for: resultText, width: resultLabelWidth)
                 let resultBaselineOffset = bodyLayout.defaultBaselineOffset(for: fitted)
                 let drawY = fitted == font ? rowTopY : (rowBaselineY - resultBaselineOffset)
                 let drawHeight = max(rowHeight, ceil(bodyLayout.defaultLineHeight(for: fitted)) + 2)
@@ -651,10 +714,13 @@ enum NoteImageRenderer {
         return .monospacedDigitSystemFont(ofSize: size, weight: .regular)
     }
 
+    /// The rows a line's result is drawn on, by the rule the editor's results column uses.
+    static func resultRows(for line: NoteImageLine, font: NSFont, width: CGFloat) -> [String] {
+        guard let result = line.result else { return [] }
+        return ResultRows.rows(for: result, parts: line.resultParts, isTransfers: line.resultIsTransfers, font: font, width: width)
+    }
+
     private static func fittedResultFont(_ font: NSFont, for text: String, width: CGFloat) -> NSFont {
-        let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
-        guard textWidth > width, width > 0 else { return font }
-        let readableSize = max(min(12, font.pointSize), font.pointSize * 0.8)
-        return NSFont(descriptor: font.fontDescriptor, size: max(readableSize, font.pointSize * width / textWidth)) ?? font
+        ResultRows.fittedFont(font, for: text, width: width)
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Follows which lines of a document depend on a coin or stock price, through variables, `prev`,
+/// Follows which lines of a document depend on a coin, stock or gold price, through variables, `prev`,
 /// references, and totals. Feed it every parsed line in order.
 struct MarketUsage {
     /// Coin symbols read so far, whether or not a price was available.
@@ -9,6 +9,10 @@ struct MarketUsage {
     private(set) var tickers: Set<StockTicker> = []
     /// The tickers written on the line visited last, in order.
     private(set) var lineTickers: [StockTicker] = []
+    /// Kinds of gold read so far, whether or not a price was available.
+    private(set) var gold: Set<GoldType> = []
+    /// The gold priced on the line visited last, in order.
+    private(set) var lineGold: [GoldMeasure] = []
     private var assigned: [String: Bool] = [:]
     private var previous = false
     private var section = false
@@ -20,6 +24,7 @@ struct MarketUsage {
     /// produced no value, which leaves variables and `prev` as they were.
     mutating func visit(_ line: ParsedLine, succeeded: Bool = true) -> Bool {
         lineTickers = []
+        lineGold = []
         let depends = visit(line, succeeded)
         lines.append(depends)
         return depends
@@ -41,6 +46,10 @@ struct MarketUsage {
         case .aggregate:
             if succeeded { previous = section }
             return section
+        case .settleUp(let settleUp, _):
+            let depends = settleUp.people.contains { tags.contains($0.tag) }
+            if succeeded { previous = depends }
+            return depends
         case .blank:
             section = false
             return false
@@ -51,13 +60,21 @@ struct MarketUsage {
 
     /// What a note needs prices for.
     static func symbols(in document: String, parser: any Parser) -> MarketSymbols {
-        // Most notes mention no coin or ticker at all, so skip parsing them.
-        guard document.contains("$") || CoinCatalog.coins.contains(where: { document.contains($0.symbol) }) else {
+        // Most notes mention no coin, ticker or gold at all, so skip parsing them.
+        guard document.contains("$") || CoinCatalog.coins.contains(where: { document.contains($0.symbol) })
+            || mentionsGold(document) else {
             return MarketSymbols()
         }
         var usage = MarketUsage()
-        for line in SourceLine.split(document) { _ = usage.visit(parser.parse(line)) }
-        return MarketSymbols(coins: usage.coins, tickers: usage.tickers)
+        guard let note = try? ParsedNote(SourceLine.split(document), parser: parser) else { return MarketSymbols() }
+        for line in note.lines { _ = usage.visit(line) }
+        return MarketSymbols(coins: usage.coins, tickers: usage.tickers, gold: usage.gold)
+    }
+
+    /// Every gold phrase has `vàng` or `SJC`, in any case and Unicode form.
+    private static func mentionsGold(_ document: String) -> Bool {
+        let folded = document.folding(options: .diacriticInsensitive, locale: nil).lowercased()
+        return folded.contains("vang") || folded.contains("sjc")
     }
 
     private mutating func record(_ depends: Bool, from line: ParsedLine) {
@@ -75,6 +92,9 @@ struct MarketUsage {
         case .stock(let ticker):
             tickers.insert(ticker)
             if !lineTickers.contains(ticker) { lineTickers.append(ticker) }
+            return true
+        case .gold(let measure):
+            use(measure)
             return true
         case .variable(let name):
             if let depends = assigned[name] { return depends }
@@ -98,6 +118,9 @@ struct MarketUsage {
             if let coin = CoinCatalog.bareCoin(operand, convertedTo: target), use(coin) { depends = true }
             switch target {
             case .currency(let code), .symbol(let code): return use(code) || depends
+            case .gold(let measure, _):
+                use(measure)
+                return true
             case .unit, .timeZone: return depends
             }
         case .finance(_, let principal, let annualRate, let term, _, let compoundingPeriod):
@@ -106,7 +129,14 @@ struct MarketUsage {
             let third = read(term)
             let fourth = compoundingPeriod.map { read($0.amount) } ?? false
             return fourth || third || second || first
+        case .salary(let phrase):
+            return read(phrase.amount)
         }
+    }
+
+    private mutating func use(_ measure: GoldMeasure) {
+        gold.insert(measure.type)
+        if !lineGold.contains(measure) { lineGold.append(measure) }
     }
 
     /// Notes a coin unless the user gave its name to something else.
@@ -125,7 +155,7 @@ extension CoinCatalog {
         switch target {
         case .currency(let code), .symbol(let code):
             return isCoin(code) || isoCodes.contains(code) ? name : nil
-        case .unit, .timeZone:
+        case .unit, .timeZone, .gold:
             return nil
         }
     }
@@ -133,14 +163,16 @@ extension CoinCatalog {
     private static let isoCodes = Set(Locale.Currency.isoCurrencies.map(\.identifier))
 }
 
-/// The coins and tickers a note needs prices for.
+/// The coins, tickers and kinds of gold a note needs prices for.
 public struct MarketSymbols: Equatable, Sendable {
     public var coins: Set<String> = []
     public var tickers: Set<StockTicker> = []
+    public var gold: Set<GoldType> = []
 
-    public init(coins: Set<String> = [], tickers: Set<StockTicker> = []) {
+    public init(coins: Set<String> = [], tickers: Set<StockTicker> = [], gold: Set<GoldType> = []) {
         self.coins = coins
         self.tickers = tickers
+        self.gold = gold
     }
 }
 

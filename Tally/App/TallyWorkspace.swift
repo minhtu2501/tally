@@ -12,6 +12,8 @@ final class TallyWorkspace {
         let noteID: UUID
         let range: NSRange
         let showIndicator: Bool
+        /// The editor that should take it, so the window doesn't take the quick panel's cursor.
+        var surface: Surface = .workspace
     }
 
     enum SearchOpenOutcome: Equatable {
@@ -28,6 +30,7 @@ final class TallyWorkspace {
     private let currencyRates: CurrencyRateService
     private let coinPrices: CoinPriceService
     private let stockPrices: StockPriceService
+    private let goldPrices: GoldPriceService
     private let showsMenuBarItem: Bool
     private let exportIO: NoteExportIO
 
@@ -41,6 +44,9 @@ final class TallyWorkspace {
     /// Nil while the open note uses no ticker.
     private(set) var stockStatus: StockPriceStatus?
     private(set) var stockError: String?
+    /// Nil while the open note uses no gold.
+    private(set) var goldStatus: GoldPriceStatus?
+    private(set) var goldError: String?
     private(set) var shortcutError: String?
     private(set) var activeShortcut: GlobalShortcut?
     var isRestorePresented = false
@@ -49,12 +55,15 @@ final class TallyWorkspace {
     private(set) var pendingReveal: EditorRevealRequest?
     private(set) var exportStatus: NoteExportStatus?
     private(set) var hasImageLineSelection = false
+    /// The sum of the selected lines in each note's editor on each surface.
+    private(set) var selectionTotals: [Surface: [UUID: SelectionTotal]] = [:]
 
     @ObservationIgnored private var editors: [Surface: [UUID: TallyEditorHost]] = [:]
     @ObservationIgnored private var lastSelectionSurface: Surface?
     @ObservationIgnored private var snapshot: ExchangeRateSnapshot?
     @ObservationIgnored private var coinPriceTable: [String: CoinPrice] = [:]
     @ObservationIgnored private var stockSnapshot = StockSnapshot()
+    @ObservationIgnored private var goldSnapshot = GoldSnapshot()
     @ObservationIgnored private var used = MarketSymbols()
     @ObservationIgnored private var priceCheck: Task<Void, Never>?
     @ObservationIgnored private var coinExpiry: Task<Void, Never>?
@@ -107,12 +116,18 @@ final class TallyWorkspace {
         self.currencyRates = currencyRates ?? CurrencyRateService(cacheURL: root.appending(path: "exchange-rates.json"))
         coinPrices = CoinPriceService(scheduleURL: root.appending(path: "coin-requests.json"))
         stockPrices = StockPriceService(cacheURL: root.appending(path: "stock-prices.json"))
-        // NSApp doesn't exist yet when SwiftUI creates the workspace. Apply the stored appearance
-        // before the first window appears so a launch never flashes the wrong one.
-        launchObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.willFinishLaunchingNotification, object: nil, queue: nil
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyAppearance() }
+        goldPrices = GoldPriceService(cacheURL: root.appending(path: "gold-prices.json"))
+        // Apply the stored appearance before the first window appears so a launch never shows the wrong one.
+        // Up to macOS 26 SwiftUI creates the workspace before NSApp exists, so wait for launching to begin.
+        // macOS 27 creates it once the app is already running, after willFinishLaunching, so apply it now.
+        if NSApp != nil {
+            applyAppearance()
+        } else {
+            launchObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.willFinishLaunchingNotification, object: nil, queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.applyAppearance() }
+            }
         }
     }
 
@@ -156,7 +171,7 @@ final class TallyWorkspace {
         checkMarketPrices()
     }
 
-    /// Looks for coins and tickers in the open note once typing pauses, so a half-typed ticker is not
+    /// Looks for coins, tickers and gold in the open note once typing pauses, so a half-typed ticker is not
     /// looked up, then asks for fresh prices if it has any. The price services decide whether a
     /// request is due, so this is safe to call on every edit.
     func checkMarketPrices() {
@@ -172,8 +187,10 @@ final class TallyWorkspace {
             used = symbols
             updateCoinStatus()
             updateStockStatus()
+            updateGoldStatus()
             refreshCoinPrices()
             refreshStockPrices()
+            refreshGoldPrices()
         }
     }
 
@@ -221,6 +238,21 @@ final class TallyWorkspace {
         }
     }
 
+    private func refreshGoldPrices() {
+        let types = used.gold
+        let isActive = isNoteOnScreen
+        let rates = snapshot
+        Task { [weak self, goldPrices] in
+            do {
+                try await goldPrices.refresh(for: types, isActive: isActive, rates: rates)
+                self?.goldError = nil
+            } catch {
+                self?.goldError = error.localizedDescription
+            }
+            self?.use(await goldPrices.snapshot())
+        }
+    }
+
     /// The quick notepad takes typing without activating the app, so it counts as active by itself.
     private var isNoteOnScreen: Bool {
         quickPanel.isVisible || (NSApp.isActive && window?.isVisible == true)
@@ -238,6 +270,18 @@ final class TallyWorkspace {
         stockSnapshot = stocks
         updateResultFormat()
         updateStockStatus()
+    }
+
+    private func use(_ gold: GoldSnapshot) {
+        guard gold != goldSnapshot else { return }
+        goldSnapshot = gold
+        updateResultFormat()
+        updateGoldStatus()
+    }
+
+    private func updateGoldStatus() {
+        let status = used.gold.isEmpty ? nil : goldSnapshot.status(for: used.gold)
+        if status != goldStatus { goldStatus = status }
     }
 
     private func updateStockStatus() {
@@ -286,11 +330,12 @@ final class TallyWorkspace {
         guard refreshTask == nil else { return }
         isRefreshing = true
         rateError = nil
-        refreshTask = Task { [weak self, currencyRates, stockPrices] in
+        refreshTask = Task { [weak self, currencyRates, stockPrices, goldPrices] in
             // Restore cached or bundled quotes before starting any network request.
             if self?.snapshot == nil {
                 let cached = await currencyRates.snapshot()
                 self?.stockSnapshot = await stockPrices.snapshot()
+                self?.goldSnapshot = await goldPrices.snapshot()
                 self?.use(cached)
             }
             do {
@@ -308,7 +353,8 @@ final class TallyWorkspace {
     func updateResultFormat() {
         if let snapshot {
             services = TallyServices.make(
-                snapshot: snapshot.with(coinPrices: coinPriceTable), stocks: stockSnapshot, precision: preferences.precision, numberLocale: preferences.numberStyle.locale
+                snapshot: snapshot.with(coinPrices: coinPriceTable), stocks: stockSnapshot, gold: goldSnapshot,
+                precision: preferences.precision, numberLocale: preferences.numberStyle.locale
             )
         }
     }
@@ -486,18 +532,30 @@ final class TallyWorkspace {
         return .opened(noteID: noteID, range: range)
     }
 
-    func applyPendingReveal(for noteID: UUID, on host: TallyEditorHost) {
+    func applyPendingReveal(for noteID: UUID, on host: TallyEditorHost, surface: Surface = .workspace) {
         guard let request = pendingReveal else { return }
         guard library.selectedID == request.noteID else {
             pendingReveal = nil
             return
         }
-        guard request.noteID == noteID else { return }
+        guard request.noteID == noteID, request.surface == surface else { return }
         pendingReveal = nil
         if let note = library.notes.first(where: { $0.id == noteID }) {
             host.synchronize(note.text)
         }
         host.reveal(range: request.range, showIndicator: request.showIndicator)
+    }
+
+    /// Makes a note from a template, selects it, and puts the cursor at the end of its first
+    /// amount in the editor on `surface`. The app menu passes `nil`: it opens the full window.
+    @discardableResult
+    func createNote(from template: NoteTemplate, on surface: Surface?) -> TallyNote {
+        let note = library.create(title: template.title, text: template.text)
+        let cursor = NSRange(location: template.cursorOffset, length: 0)
+        pendingReveal = EditorRevealRequest(noteID: note.id, range: cursor, showIndicator: false, surface: surface ?? .workspace)
+        // The new note's editor takes the request when it first appears.
+        if surface == nil { showWindow() }
+        return note
     }
 
     /// Asks to delete a note; the full window shows the confirmation.
@@ -549,6 +607,10 @@ final class TallyWorkspace {
             onResultsResize: { [weak self] in self?.resizeResults(on: surface, to: $0, finished: $1) },
             onSelectionChange: { [weak self] range in
                 self?.handleEditorSelectionChange(for: note.id, on: surface, range: range)
+            },
+            onSelectionTotalChange: { [weak self] total in
+                guard let self, self.selectionTotals[surface]?[note.id] != total else { return }
+                self.selectionTotals[surface, default: [:]][note.id] = total
             }
         )
     }
@@ -741,7 +803,8 @@ final class TallyWorkspace {
             return .failure(error)
         }
 
-        let message = rendered.document.isSelection ? "Copied selection as image" : "Copied image"
+        let message = (rendered.document.isSelection ? "Copied selection as image" : "Copied image")
+            + (rendered.document.transfers?.statusSuffix ?? "")
         showExportStatus(NoteExportStatus(message: message, symbol: "doc.on.clipboard"))
         return .success(encoded)
     }
@@ -810,7 +873,8 @@ final class TallyWorkspace {
             return .failure(exportError)
         }
 
-        showExportStatus(NoteExportStatus(message: "Exported \(destination.lastPathComponent)", symbol: "checkmark.circle"))
+        let message = "Exported \(destination.lastPathComponent)" + (rendered.document.transfers?.statusSuffix ?? "")
+        showExportStatus(NoteExportStatus(message: message, symbol: "checkmark.circle"))
         return .success(destination)
     }
 
@@ -822,6 +886,7 @@ final class TallyWorkspace {
         let theme: ColorTheme
         let appearance: NSAppearance
         let configuration: NoteImageRenderer.Configuration
+        let transferAccount: TransferAccount?
     }
 
     private func captureImageExport(
@@ -847,7 +912,8 @@ final class TallyWorkspace {
             font: preferences.font,
             theme: preferences.colorTheme,
             appearance: resolvedImageAppearance(),
-            configuration: configuration ?? exportIO.imageConfiguration
+            configuration: configuration ?? exportIO.imageConfiguration,
+            transferAccount: preferences.addsTransferCodes ? preferences.transferAccount : nil
         ))
     }
 
@@ -857,9 +923,12 @@ final class TallyWorkspace {
         let snapshot = captured.snapshot
         let selection = captured.selection
         let services = captured.services
+        let transferAccount = captured.transferAccount
         let documentResult: Result<NoteImageDocument, NoteExportError> = await Task.detached(priority: .userInitiated) {
             do {
-                let doc = try NoteImageExporter.prepare(snapshot: snapshot, selection: selection, services: services)
+                let doc = try NoteImageExporter.prepare(
+                    snapshot: snapshot, selection: selection, services: services, transferAccount: transferAccount
+                )
                 return .success(doc)
             } catch let error as NoteExportError {
                 return .failure(error)
@@ -971,6 +1040,24 @@ final class TallyWorkspace {
         } catch {
             return .failure(.evaluationFailed(error.localizedDescription))
         }
+    }
+
+    /// The sum of the lines selected in the open note on `surface`, when there is one to show.
+    func selectionTotal(on surface: Surface) -> SelectionTotal? {
+        library.selectedID.flatMap { selectionTotals[surface]?[$0] }
+    }
+
+    /// Copies the sum or average of the selected lines as the results column copies a result. It reads the
+    /// readout as it is now: when `note` isn't open, or its editor on `surface` has no amounts right now,
+    /// as while an edit waits for its results, nothing is copied.
+    func copySelectionTotal(named name: String, on surface: Surface, of note: UUID) {
+        guard library.selectedID == note,
+              let value = selectionTotals[surface]?[note]?.copies.first(where: { $0.name == name })?.value
+        else { return }
+        let pasteboard = exportIO.pasteboard()
+        pasteboard.clearContents()
+        pasteboard.setString(value, forType: .string)
+        showExportStatus(NoteExportStatus(message: "Copied \(name) \(value)", symbol: "doc.on.clipboard"))
     }
 
     private func showExportStatus(_ status: NoteExportStatus) {

@@ -37,10 +37,12 @@ struct NotesMenuModel: Equatable {
 
 /// Toolbar button that opens the notes list as a dropdown beneath it.
 struct NotesMenuButton: View {
-    let library: NoteLibrary
+    let workspace: TallyWorkspace
     var theme = ColorTheme.standard
     let rename: (TallyNote) -> Void
     var delete: (UUID) -> Void = { _ in }
+
+    private var library: NoteLibrary { workspace.library }
 
     @State private var isOpen = false
 
@@ -65,7 +67,7 @@ struct NotesMenuButton: View {
         .accessibilityLabel("Notepads")
         .accessibilityValue(library.selected?.title ?? "")
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            NotesMenuList(library: library, theme: theme) { action in
+            NotesMenuList(workspace: workspace, theme: theme) { action in
                 isOpen = false
                 // Present the rename or delete alert after the popover has closed.
                 switch action {
@@ -78,12 +80,14 @@ struct NotesMenuButton: View {
     }
 }
 
-private struct NotesMenuList: View {
+struct NotesMenuList: View {
     enum Action { case switched, created, rename(TallyNote), delete(UUID) }
 
-    let library: NoteLibrary
+    let workspace: TallyWorkspace
     let theme: ColorTheme
     let finish: (Action) -> Void
+
+    private var library: NoteLibrary { workspace.library }
 
     @State private var query = ""
     @State private var hovered: UUID?
@@ -123,6 +127,7 @@ private struct NotesMenuList: View {
                     library.create()
                     finish(.created)
                 }
+                TemplateMenuRow(workspace: workspace) { finish(.created) }
                 if let note = library.selected {
                     MenuActionRow(title: "Rename “\(note.title)”…", systemImage: "pencil", shortcut: nil) { finish(.rename(note)) }
                     MenuActionRow(title: "Delete “\(note.title)”…", systemImage: "trash", shortcut: nil) { finish(.delete(note.id)) }
@@ -242,6 +247,46 @@ private struct MenuActionRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
+    }
+}
+
+/// "New from Template" in the notes dropdown: a row like "New Notepad" that lists the templates as a menu.
+private struct TemplateMenuRow: View {
+    let workspace: TallyWorkspace
+    let then: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        NoteTemplateMenu(place: .notesDropdown, workspace: workspace, then: then) {
+            HStack(spacing: 6) {
+                // The icon and chevron are decoration: without hiding them, accessibility lists the row as three
+                // menu buttons with one label.
+                Image(systemName: "doc.badge.plus")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 14)
+                    .accessibilityHidden(true)
+                Text("New from Template").lineLimit(1)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(hovered ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.dimmed))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(hovered ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .padding(.horizontal, 6)
+            .frame(height: 26)
+            .background {
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(hovered ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear))
+            }
+            .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .onHover { hovered = $0 }
+        .accessibilityLabel("New from Template")
     }
 }
 

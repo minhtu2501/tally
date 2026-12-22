@@ -34,6 +34,8 @@ public struct Diagnostic: Error, Equatable, Sendable {
 public protocol Parser: Sendable {
     /// Classifies and tokenizes a physical line without evaluation state or providers.
     func parse(_ line: SourceLine) -> ParsedLine
+    /// The parser for a note with a variable named `vàng` or `vang`, where that word alone is never gold.
+    var forNoteWithGoldVariable: Self { get }
 }
 
 public struct ParsedLine: Equatable, Sendable {
@@ -41,6 +43,9 @@ public struct ParsedLine: Equatable, Sendable {
         case expression(Expression)
         case assignment(name: String, expression: Expression)
         case aggregate(Aggregation)
+        /// `chia đều #an #minh #lan`. `variableLine` is how the line reads if the note assigns a
+        /// variable named like its keyword (`split = 7`); the variable wins then.
+        indirect case settleUp(SettleUp, variableLine: ParsedLine?)
         case blank, comment, header
         case error(Diagnostic)
     }
@@ -63,11 +68,16 @@ public struct ParsedLine: Equatable, Sendable {
     public let assignedName: String?
     /// Words such as `line3` in the calculation. An assigned variable with that name still wins.
     public let references: [LineReference]
+    /// A lunar phrase, as `hôm nay âm lịch`: how the line shows its value.
+    public let lunarDisplay: LunarDisplay?
+    /// The line ends in `bằng chữ` and shows its value in words. Without words for it, the line is plain text.
+    public let isInWords: Bool
 
     public init(
         kind: Kind, tokens: [Token] = [], fallsBackToText: Bool = false, textTokens: [Token] = [],
         tags: [String] = [], usesTagTotal: Bool = false, isHeadingWithoutResult: Bool = false,
-        assignedName: String? = nil, references: [LineReference] = []
+        assignedName: String? = nil, references: [LineReference] = [], lunarDisplay: LunarDisplay? = nil,
+        isInWords: Bool = false
     ) {
         self.kind = kind
         self.tokens = tokens
@@ -78,6 +88,31 @@ public struct ParsedLine: Equatable, Sendable {
         self.isHeadingWithoutResult = isHeadingWithoutResult
         self.assignedName = assignedName
         self.references = references
+        self.lunarDisplay = lunarDisplay
+        self.isInWords = isInWords
+    }
+}
+
+/// `chia đều #an #minh #lan`: the listed people share the cost of every line above tagged with one
+/// of them, equally.
+public struct SettleUp: Equatable, Sendable {
+    public struct Person: Hashable, Sendable {
+        /// The `TagName` key.
+        public let tag: String
+        /// The tag as the settle-up line writes it, without `#`.
+        public let name: String
+
+        public init(tag: String, name: String) {
+            self.tag = tag
+            self.name = name
+        }
+    }
+
+    /// Two or more, each listed once, in the order the line lists them.
+    public let people: [Person]
+
+    public init(people: [Person]) {
+        self.people = people
     }
 }
 
@@ -103,6 +138,8 @@ public struct Expression: Equatable, Sendable {
         case money(Expression, currencyCode: String)
         /// The price of one share. `100 $FPT` multiplies it.
         case stock(StockTicker)
+        /// The price of one weight of gold in dong, as `chỉ vàng`. `2 chỉ vàng` multiplies it.
+        case gold(GoldMeasure)
         case date(DateExpression)
         case conversion(Expression, to: ConversionTarget)
         /// `#tag total`: aggregates the tagged lines above. `tag` is a `TagName` key.
@@ -116,6 +153,8 @@ public struct Expression: Equatable, Sendable {
             termUnit: FinanceTermUnit,
             compoundingPeriod: FinanceCompoundingPeriod? = nil
         )
+        /// `lương gross 30tr 1 phụ thuộc`: take-home pay from gross, or the gross for a take-home pay.
+        case salary(SalaryPhrase)
     }
 
     public let kind: Kind
@@ -149,12 +188,19 @@ public enum ConversionTarget: Equatable, Sendable {
     case timeZone(String)
     /// Resolves an ambiguous destination using the operand's value type.
     case symbol(String)
+    /// `50tr sang chỉ vàng`: how much of this gold an amount of money buys. `word` is the destination
+    /// when it is only `vàng`, which names nothing for a value that is not money.
+    case gold(GoldMeasure, word: String?)
 }
 
 public enum DateExpression: Equatable, Sendable {
     case now, today, tomorrow, yesterday
     /// The original date text and an optional explicit zone for date resolution.
     case literal(String, timeZone: String?)
+    /// A date of the Vietnamese lunar calendar. Without a year, the next one from today on.
+    case lunar(day: Int, month: Int, year: Int?, isLeap: Bool)
+    /// Tết of the lunar year that starts in `year`, or the next Tết from today on.
+    case tet(year: Int?)
 }
 
 public enum FinanceOperation: Equatable, Sendable {

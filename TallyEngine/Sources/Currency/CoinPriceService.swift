@@ -117,8 +117,8 @@ public actor CoinPriceService {
         schedule.begin(at: now())
         Self.save(schedule, to: scheduleURL)
         do {
-            let (data, response) = try await transport(CoinGeckoClient.request)
-            try HTTPFailure.check(response)
+            let (data, response) = try await PriceRequest.answer(to: CoinGeckoClient.request, through: transport)
+            try HTTPFailure.check(response, now: now())
             let date = now()
             let incoming = try CoinGeckoClient.decode(data, now: date).mapValues { Fetched(price: $0, date: date) }
             dropExpired()

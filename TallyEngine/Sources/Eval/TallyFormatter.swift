@@ -33,13 +33,7 @@ public struct TallyFormatter: ValueFormatting {
         case .quantity(let amount, let unit):
             return "\(number(locale, digits: fractionDigits(for: amount)).format(amount)) \(unit.symbol)"
         case .money(let amount, let code):
-            let digits = if CoinCatalog.isCoin(code) {
-                Self.coinFractionDigits(for: amount)
-            } else if isMarketDerived, amount.magnitude < 1, amount != 0 {
-                Self.significantFractionDigits(for: amount)
-            } else {
-                min(precision, Self.moneyFractionDigits)
-            }
+            let digits = moneyFractionDigits(for: amount, code: code, isMarketDerived: isMarketDerived)
             return "\(number(locale, digits: digits).format(amount)) \(Self.currencySymbol(for: code))"
         case .date(let date):
             let formatter = DateFormatter()
@@ -48,6 +42,26 @@ public struct TallyFormatter: ValueFormatting {
             formatter.dateStyle = .medium
             formatter.timeStyle = .long
             return formatter.string(from: date.instant)
+        }
+    }
+
+    public func fractionDigits(for value: Value, isMarketDerived: Bool) -> Int? {
+        switch value {
+        case .number(let amount), .quantity(let amount, _): fractionDigits(for: amount)
+        // A percentage shows its fraction times 100.
+        case .percentage(let fraction): fractionDigits(for: fraction * 100) + 2
+        case .money(let amount, let code): moneyFractionDigits(for: amount, code: code, isMarketDerived: isMarketDerived)
+        case .date: nil
+        }
+    }
+
+    private func moneyFractionDigits(for amount: Decimal, code: String, isMarketDerived: Bool) -> Int {
+        if CoinCatalog.isCoin(code) {
+            Self.coinFractionDigits(for: amount)
+        } else if isMarketDerived, amount.magnitude < 1, amount != 0 {
+            Self.significantFractionDigits(for: amount)
+        } else {
+            min(precision, Self.moneyFractionDigits)
         }
     }
 

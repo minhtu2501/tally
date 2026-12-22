@@ -24,7 +24,7 @@ struct LineExpressionParser {
         }
     }
 
-    private enum ConversionFamily {
+    enum ConversionFamily {
         case unit, currency, timeZone, ambiguous
     }
 
@@ -67,22 +67,59 @@ struct LineExpressionParser {
     private(set) var usesTagTotal = false
     /// The name in `name = expression`, even when the expression fails.
     private(set) var assignedName: String?
+    /// The line is `Ăn tối 300K #an`: words, then the amount being read.
+    private(set) var isTrailingAmount = false
+    /// `vàng` alone may be gold. False in a note with a variable of that name.
+    let readsGoldWord: Bool
     /// True when the line starts with an incomplete `vay ...` finance phrase during typing.
     var isIncompleteFinance = false
     /// True when a complete finance phrase failed with an explicit finance diagnostic (e.g. `%/tháng`).
     var hasFinanceDiagnostic = false
+    /// How many times a primary was read, across every speculative parse: lets tests check that nesting costs
+    /// what it should. A class, so that restoring a saved parser keeps the count.
+    final class Work { var primaries = 0 }
+    let work = Work()
 
-    /// With `readsTagTotals`, tags are part of the calculation; otherwise it ends at the first one.
-    init(lexemes: [ParserLexeme], separators: NumberSeparators = .periodDecimal, readsTagTotals: Bool = false) {
+    /// With `readsTagTotals`, tags are part of the calculation; otherwise it ends at the first one. With
+    /// `isInWords`, the `bằng chữ` that ends the line is a keyword after the calculation, not part of it.
+    init(lexemes: [ParserLexeme], separators: NumberSeparators = .periodDecimal, readsTagTotals: Bool = false,
+         readsGoldWord: Bool = true, isInWords: Bool = false) {
         self.lexemes = lexemes
         self.separators = separators
-        codeEnd = lexemes.firstIndex { lexeme in
+        self.readsGoldWord = readsGoldWord
+        guard isInWords, let codeEnd = Self.inWordsEnd(of: lexemes, readsTagTotals: readsTagTotals) else {
+            self.codeEnd = Self.codeEnd(of: lexemes, readsTagTotals: readsTagTotals)
+            return
+        }
+        self.codeEnd = codeEnd - 2
+        for index in (codeEnd - 2)..<codeEnd { self.lexemes[index].highlight = .keyword }
+    }
+
+    private static func codeEnd(of lexemes: [ParserLexeme], readsTagTotals: Bool) -> Int {
+        lexemes.firstIndex { lexeme in
             switch lexeme.kind {
             case .trivia: return true
             case .tag: return !readsTagTotals
             default: return false
             }
         } ?? lexemes.count
+    }
+
+    /// Whether something and then `bằng chữ` or `bang chu` end the line, before any tags or comment.
+    static func endsInWords(_ lexemes: [ParserLexeme], readsTagTotals: Bool = false) -> Bool {
+        inWordsEnd(of: lexemes, readsTagTotals: readsTagTotals) != nil
+    }
+
+    /// Where `bằng chữ` ends when it ends the calculation. With `readsTagTotals`, tags are in the calculation,
+    /// so those after the phrase, as in `#an total bằng chữ #receipts`, are skipped here.
+    private static func inWordsEnd(of lexemes: [ParserLexeme], readsTagTotals: Bool) -> Int? {
+        var end = codeEnd(of: lexemes, readsTagTotals: readsTagTotals)
+        if readsTagTotals {
+            while end > 0, case .tag = lexemes[end - 1].kind { end -= 1 }
+        }
+        guard end > 2, lexemes[end - 2].isWord, lexemes[end - 1].isWord else { return nil }
+        let words = lexemes[(end - 2)..<end].map { normalizedVietnameseWord($0.spelling) }
+        return words == ["bằng", "chữ"] || words == ["bang", "chu"] ? end : nil
     }
 
     var tokens: [Token] {
@@ -135,6 +172,7 @@ struct LineExpressionParser {
     /// `Ăn tối 300K`: the one amount or expression that ends a tagged line after plain words.
     /// nil when it isn't clear which amount is meant.
     mutating func parseTrailingAmount() throws -> ParsedLine.Kind? {
+        isTrailingAmount = true
         _ = skipLabel()
         // `Mua $FPT #an` is one share, but the 300K in `Mua $FPT 300K #an` stays the amount.
         guard var start = (cursor..<codeEnd).first(where: {
@@ -246,6 +284,7 @@ struct LineExpressionParser {
             skipInlineLabel()
             guard let operation = infix(after: left), operation.precedence.rawValue >= minimum else { break }
             if lexemes[cursor].grammarText == "x" { lexemes[cursor].highlight = .operator }
+            if case .conversion = operation, lexemes[cursor].grammarText == "sang" { lexemes[cursor].highlight = .keyword }
             cursor += 1
             let nextMinimum = operation.precedence.rawValue + (operation.isRightAssociative ? 0 : 1)
             switch operation {
@@ -286,6 +325,7 @@ struct LineExpressionParser {
             return nil
         case "as": return .percentRatio
         case "in", "to": return .conversion
+        case "sang": return convertsWithSang(after: left, at: cursor) ? .conversion : nil
         default: return nil
         }
     }
@@ -354,6 +394,7 @@ struct LineExpressionParser {
     }
 
     private mutating func parsePrimary(depth: Int) throws -> Expression {
+        work.primaries += 1
         guard let token = current else { throw failure("Expected an expression.") }
         if let total = parseTagTotal() { return total }
         switch token.kind {
@@ -372,6 +413,8 @@ struct LineExpressionParser {
             let amount = parseNumber()
             return spanning(.money(amount, currencyCode: "VND"), from: token.range, through: amount.range)
         case .word:
+            if !goldNeedsWeight, let gold = parseGoldPhrase(needsWeight: false) { return gold }
+            if let salary = tryParseSalaryExpression(depth: depth) { return salary }
             if let finance = try tryParseFinanceExpression(depth: depth) { return finance }
             return try parseWord(token)
         case .punctuation where token.grammarText == "(":
@@ -446,7 +489,12 @@ struct LineExpressionParser {
             let share = Expression(kind: .stock(ticker), range: token.range)
             return spanning(.binary(.multiply, left: expression, right: share), from: expression.range, through: token.range)
         }
-        guard let token = current, isProviderSymbol(token) else { return expression }
+        if let gold = parseGoldPhrase(needsWeight: true) {
+            // `2 chỉ vàng` is two chỉ at the price of one.
+            return spanning(.binary(.multiply, left: expression, right: gold), from: expression.range, through: gold.range)
+        }
+        if let world = parseWorldGold(of: expression) { return world }
+        guard let token = current, isProviderSymbol(token), !convertsWithSang(after: expression, at: cursor) else { return expression }
         let currency = Self.currencyCode(for: token.spelling)
         if currency.map(CoinCatalog.isCoin) ?? true, token.range.location == expression.range.location + expression.range.length {
             hasGluedSuffix = true
@@ -474,6 +522,7 @@ struct LineExpressionParser {
     }
 
     private mutating func parseConversion(of expression: Expression) throws -> Expression {
+        if let gold = parseGoldDestination(of: expression) { return gold }
         let family = conversionFamily(of: expression)
         if family == .timeZone {
             guard let zone = readZone() else { throw failure("Expected a time zone.") }
@@ -502,14 +551,14 @@ struct LineExpressionParser {
         return spanning(.conversion(expression, to: target), from: expression.range, through: token.range)
     }
 
-    private func conversionFamily(of expression: Expression) -> ConversionFamily {
+    func conversionFamily(of expression: Expression) -> ConversionFamily {
         switch expression.kind {
         case .quantity: return .unit
-        case .money, .stock: return .currency
+        case .money, .stock, .gold: return .currency
         case .date: return .timeZone
         case let .conversion(_, target):
             switch target {
-            case .unit: return .unit
+            case .unit, .gold: return .unit
             case .currency: return .currency
             case .timeZone: return .timeZone
             case .symbol: return .ambiguous

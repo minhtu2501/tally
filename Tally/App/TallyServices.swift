@@ -5,7 +5,8 @@ enum TallyServices {
     /// `numberLocale` is the Number Format setting; nil follows the macOS Region for both reading
     /// and showing numbers, so a Vietnamese Mac reads `4,8` as 4.8 and `280.000` as 280000.
     static func make(
-        snapshot: ExchangeRateSnapshot, stocks: StockSnapshot = StockSnapshot(), precision: Int, numberLocale: Locale? = nil
+        snapshot: ExchangeRateSnapshot, stocks: StockSnapshot = StockSnapshot(), gold: GoldSnapshot = GoldSnapshot(),
+        precision: Int, numberLocale: Locale? = nil
     ) -> TallyEditor.Services {
         TallyEditor.Services(
             evaluator: TallyEvaluator(parser: TallyParser(locale: numberLocale ?? .current)),
@@ -15,7 +16,8 @@ enum TallyServices {
                 dates: CalendarDateEvaluator(),
                 clock: SystemEvaluationClock(),
                 timeZones: SystemTimeZoneProvider(),
-                stocks: stocks
+                stocks: stocks,
+                gold: gold
             ),
             formatter: ResultsFormatter(base: TallyFormatter(precision: precision), numberLocale: numberLocale)
         )
@@ -30,6 +32,12 @@ private struct ResultsFormatter: ValueFormatting {
         if case .date = value { return base.format(value, locale: locale) }
         return base.format(value, locale: numberLocale ?? locale, isMarketDerived: isMarketDerived)
     }
+
+    func fractionDigits(for value: Value, isMarketDerived: Bool) -> Int? {
+        base.fractionDigits(for: value, isMarketDerived: isMarketDerived)
+    }
+
+    func numberLocale(for locale: Locale) -> Locale { numberLocale ?? locale }
 }
 
 struct RateSummary {

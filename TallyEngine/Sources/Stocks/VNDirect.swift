@@ -18,8 +18,8 @@ public struct VNDirect: StockQuoteSource {
         // average of the day before. Asking for days with volume skips those.
         let url = URL(string:
             "https://api-finfo.vndirect.com.vn/v4/stock_prices?sort=date&q=code:\(symbol)~nmVolume:gt:0&size=5")!
-        let (data, response) = try await transport(PriceRequest.make(url))
-        try HTTPFailure.check(response)
+        let (data, response) = try await PriceRequest.answer(to: PriceRequest.make(url), through: transport)
+        try HTTPFailure.check(response, now: now)
         return try Self.decode(data, symbol: symbol, now: now)
     }
 

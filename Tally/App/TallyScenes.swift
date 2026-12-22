@@ -57,11 +57,7 @@ private struct TallyCommands: Commands {
             }
         }
         CommandGroup(replacing: .newItem) {
-            Button("New Notepad") {
-                workspace.library.create()
-                workspace.showWindow()
-            }
-            .keyboardShortcut("n")
+            NewNotepadCommands(workspace: workspace)
         }
         CommandGroup(replacing: .importExport) {
             Button(NoteExportFormat.plainText.exportActionTitle) {

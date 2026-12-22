@@ -1,4 +1,5 @@
 import AppKit
+import TallyEngine
 
 /// Widths of the results column for one editor font.
 struct ResultsColumn: Equatable {
@@ -24,6 +25,63 @@ struct ResultsColumn: Equatable {
         }
         let wanted = chosen ?? min(defaultWidth, floor(total * 0.42))
         return min(max(wanted.rounded(), minimumWidth), floor(total - minimumInputWidth))
+    }
+}
+
+/// How a result fits a results column, shared by the editor and Copy as Image so both look alike.
+enum ResultRows {
+    /// The smallest size a result is shrunk to before it is cut off or put on several rows.
+    static func readableSize(for font: NSFont) -> CGFloat {
+        max(min(12, font.pointSize), font.pointSize * 0.8)
+    }
+
+    /// `font`, or a smaller one down to the readable size, so that `text` fits `width` if it can.
+    static func fittedFont(_ font: NSFont, for text: String, width: CGFloat) -> NSFont {
+        let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        guard textWidth > width, width > 0 else { return font }
+        return NSFont(descriptor: font.fontDescriptor, size: max(readableSize(for: font), font.pointSize * width / textWidth)) ?? font
+    }
+
+    /// The rows a result is drawn on: one, unless it has parts and doesn't fit `width` even in the smallest
+    /// readable font. Then as many parts as fit go on each row. Transfers have a `·` between them, which ends
+    /// every row but the last, and one too long for a row on its own keeps its amount: its names are shortened
+    /// in the middle. Other parts are the words of an amount in words.
+    static func rows(for result: String, parts: [String], isTransfers: Bool, font: NSFont, width: CGFloat) -> [String] {
+        guard !result.isEmpty else { return [] }
+        let readable = NSFont(descriptor: font.fontDescriptor, size: readableSize(for: font)) ?? font
+        func fits(_ text: String) -> Bool { ceil((text as NSString).size(withAttributes: [.font: readable]).width) <= width }
+        guard parts.count > 1 || isTransfers, !fits(result) else { return [result] }
+        let separator = isTransfers ? Settlement.separator : " "
+        let trailing = isTransfers ? " " + separator.trimmingCharacters(in: .whitespaces) : ""
+        var rows: [String] = []
+        var current: String?
+        for part in parts {
+            if let row = current, fits(row + separator + part + trailing) {
+                current = row + separator + part
+            } else {
+                if let row = current { rows.append(row + trailing) }
+                current = part
+            }
+        }
+        if let current { rows.append(current) }
+        return isTransfers ? rows.map { fits($0) ? $0 : shortenedTransfer($0, fits: fits) } : rows
+    }
+
+    /// `extraordinarylongname→an 60 USD` as `extraor…ame→an 60 USD`, shortening the longer name first,
+    /// until it fits or both names are down to one letter and `…`.
+    private static func shortenedTransfer(_ row: String, fits: (String) -> Bool) -> String {
+        guard let arrow = row.firstIndex(of: "→"), let space = row[arrow...].firstIndex(of: " ") else { return row }
+        let from = Array(row[..<arrow]), to = Array(row[row.index(after: arrow)..<space]), rest = row[space...]
+        func shortened(_ name: [Character], to kept: Int) -> String {
+            guard kept < name.count else { return String(name) }
+            return String(name.prefix((kept + 1) / 2)) + "…" + String(name.suffix(kept / 2))
+        }
+        var keptFrom = from.count, keptTo = to.count
+        func candidate() -> String { shortened(from, to: keptFrom) + "→" + shortened(to, to: keptTo) + rest }
+        while !fits(candidate()), keptFrom > 1 || keptTo > 1 {
+            if keptFrom >= keptTo { keptFrom -= 1 } else { keptTo -= 1 }
+        }
+        return candidate()
     }
 }
 

@@ -161,19 +161,7 @@ struct QuickNotepadView: View {
                     .foregroundStyle(.tint)
                     .accessibilityHidden(true)
                 Menu {
-                    ForEach(workspace.library.recentNotes) { note in
-                        Button {
-                            workspace.library.select(note.id)
-                        } label: {
-                            if note.id == workspace.library.selectedID {
-                                Label(note.title, systemImage: "checkmark")
-                            } else {
-                                Text(note.title)
-                            }
-                        }
-                    }
-                    Divider()
-                    Button("New Notepad") { workspace.library.create() }
+                    QuickNotesMenuItems(workspace: workspace)
                 } label: {
                     Text(workspace.library.selected?.title ?? "Notepads")
                         .font(.system(.headline, design: .serif))
@@ -192,25 +180,7 @@ struct QuickNotepadView: View {
                 .accessibilityLabel("Open Full Window")
                 .help("Open Full Window")
                 Menu {
-                    Button("Search All Notepads…") { workspace.showSearch() }
-                    Menu("Copy or Export") {
-                        NoteExportMenuItems(workspace: workspace)
-                    }
-                    .disabled(!workspace.canExportCurrentNote)
-                    Button("Insert Default Currency") { workspace.insertCurrency() }
-                    Divider()
-                    if let available = workspace.updates.toolbarAvailableRelease {
-                        let title = workspace.updates.isPendingRelaunch
-                            ? "Update Installed (\(available.version.string))…"
-                            : "Update Available (\(available.version.string))…"
-                        Button(title) {
-                            workspace.showUpdates()
-                        }
-                    }
-                    Button("Check for Updates…") { workspace.checkForUpdatesManually() }
-                    Button("Settings…") { workspace.showSettings() }
-                    Divider()
-                    Button("Quit Tally") { workspace.quit() }
+                    QuickMoreActionsItems(workspace: workspace)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -227,7 +197,8 @@ struct QuickNotepadView: View {
                 NoteEditor(
                     host: workspace.editorHost(for: note, services: services, surface: .quick),
                     content: workspace.makeEditor(for: note, services: services, surface: .quick),
-                    text: note.text, isSelected: true
+                    text: note.text, isSelected: true,
+                    onSelect: { host in workspace.applyPendingReveal(for: note.id, on: host, surface: .quick) }
                 )
                 .id(note.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -250,13 +221,16 @@ struct QuickNotepadView: View {
                     } else if workspace.library.selected != nil {
                         Label("Saved on this Mac", systemImage: "checkmark.circle")
                     }
+                    // Drawn over the space between the two, so nothing in the footer moves when it comes and goes.
                     Spacer()
+                        .overlay { SelectionTotalReadout(workspace: workspace, surface: .quick) }
                     if let rates = workspace.rateSummary {
                         Text(rates.datedTitle)
                     }
                 }
                 if let coins = workspace.coinStatus { CoinStatusLine(status: coins) }
                 if let stocks = workspace.stockStatus { StockStatusLine(status: stocks) }
+                if let gold = workspace.goldStatus { GoldStatusLine(status: gold) }
             }
             .font(.caption)
             .foregroundStyle(.dimmed)
@@ -272,5 +246,55 @@ struct QuickNotepadView: View {
             RoundedRectangle(cornerRadius: 13).strokeBorder(.quaternary)
                 .allowsHitTesting(false)
         }
+    }
+}
+
+/// The quick notepad's notes menu: the notes, New Notepad and New from Template.
+struct QuickNotesMenuItems: View {
+    let workspace: TallyWorkspace
+
+    var body: some View {
+        ForEach(workspace.library.recentNotes) { note in
+            Button {
+                workspace.library.select(note.id)
+            } label: {
+                if note.id == workspace.library.selectedID {
+                    Label(note.title, systemImage: "checkmark")
+                } else {
+                    Text(note.title)
+                }
+            }
+        }
+        Divider()
+        Button("New Notepad") { workspace.library.create() }
+        NoteTemplateMenu(place: .quickNotesMenu, workspace: workspace)
+    }
+}
+
+/// The quick notepad's More Actions (…) menu.
+struct QuickMoreActionsItems: View {
+    let workspace: TallyWorkspace
+
+    var body: some View {
+        Button("Search All Notepads…") { workspace.showSearch() }
+        Menu("Copy or Export") {
+            NoteExportMenuItems(workspace: workspace)
+        }
+        .disabled(!workspace.canExportCurrentNote)
+        Button("Insert Default Currency") { workspace.insertCurrency() }
+        NoteTemplateMenu(place: .quickMoreActions, workspace: workspace)
+        Divider()
+        if let available = workspace.updates.toolbarAvailableRelease {
+            let title = workspace.updates.isPendingRelaunch
+                ? "Update Installed (\(available.version.string))…"
+                : "Update Available (\(available.version.string))…"
+            Button(title) {
+                workspace.showUpdates()
+            }
+        }
+        Button("Check for Updates…") { workspace.checkForUpdatesManually() }
+        Button("Settings…") { workspace.showSettings() }
+        Divider()
+        Button("Quit Tally") { workspace.quit() }
     }
 }

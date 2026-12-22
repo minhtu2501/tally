@@ -1,4 +1,5 @@
 import Foundation
+import TallyEngine
 
 /// How a note's text differs from another version of it, for replacing as little as possible.
 enum DocumentDifference {
@@ -51,7 +52,7 @@ enum DocumentDifference {
         var lines: [Line] = []
         var start = 0
         while start < text.length {
-            let range = text.lineRange(for: NSRange(location: start, length: 0))
+            let range = LineReference.lineRange(at: start, in: text)
             let line = text.substring(with: range)
             if line.utf8.contains(UInt8(ascii: "l")) {
                 let matches = pattern.matches(in: line, range: NSRange(location: 0, length: range.length)).map(\.range)

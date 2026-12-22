@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import TallyEngine
 
 @MainActor
 @Observable
@@ -161,6 +162,47 @@ final class TallyPreferences {
         didSet { defaults.set(skippedUpdateVersion, forKey: "skippedUpdateVersion") }
     }
 
+    /// The owner's account as typed in Settings → Transfers. It stays in these preferences: never in a note, a
+    /// backup or a log, and no request sends it.
+    var transferBankBIN: String? {
+        didSet {
+            defaults.set(transferBankBIN, forKey: "transferBankBIN")
+            if transferBankBIN != oldValue { addsTransferCodes = false }
+        }
+    }
+    var transferAccountNumber: String {
+        didSet {
+            defaults.set(transferAccountNumber, forKey: "transferAccountNumber")
+            turnOffIncompleteTransferCodes()
+        }
+    }
+    var transferHolderName: String {
+        didSet { defaults.set(transferHolderName, forKey: "transferHolderName") }
+    }
+    var transferTag: String {
+        didSet {
+            defaults.set(transferTag, forKey: "transferTag")
+            turnOffIncompleteTransferCodes()
+        }
+    }
+    /// The switch. Choosing another bank, or an account number or tag that becomes empty or invalid, turns it off
+    /// until the user turns it on again. Changing one valid detail to another at the same bank keeps it on.
+    var addsTransferCodes: Bool {
+        didSet {
+            defaults.set(addsTransferCodes, forKey: "addsTransferCodes")
+            turnOffIncompleteTransferCodes()
+        }
+    }
+
+    private func turnOffIncompleteTransferCodes() {
+        if addsTransferCodes, transferAccount == nil { addsTransferCodes = false }
+    }
+
+    /// Nil until the bank, account number and tag are filled in and valid.
+    var transferAccount: TransferAccount? {
+        TransferAccount(bankBIN: transferBankBIN, number: transferAccountNumber, holder: transferHolderName, tag: transferTag)
+    }
+
     var font: NSFont { fontFamily.font(size: CGFloat(fontSize)) }
 
     init(defaults: UserDefaults) {
@@ -188,5 +230,13 @@ final class TallyPreferences {
         automaticallyCheckForUpdates = defaults.object(forKey: "automaticallyCheckForUpdates") as? Bool ?? true
         lastUpdateCheckDate = defaults.object(forKey: "lastUpdateCheckDate") as? Date
         skippedUpdateVersion = defaults.string(forKey: "skippedUpdateVersion")
+        transferBankBIN = defaults.string(forKey: "transferBankBIN")
+            .flatMap { VietnameseBank.named(byBIN: $0) == nil ? nil : $0 }
+        transferAccountNumber = defaults.string(forKey: "transferAccountNumber") ?? ""
+        transferHolderName = defaults.string(forKey: "transferHolderName") ?? ""
+        transferTag = defaults.string(forKey: "transferTag") ?? ""
+        addsTransferCodes = defaults.object(forKey: "addsTransferCodes") as? Bool ?? false
+        // The saved bank may have left the list.
+        turnOffIncompleteTransferCodes()
     }
 }

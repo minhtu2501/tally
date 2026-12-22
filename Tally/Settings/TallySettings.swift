@@ -1,11 +1,13 @@
 import AppKit
 import Carbon
 import SwiftUI
+import TallyEngine
 
 struct TallySettings: View {
     enum Tab: Hashable, CaseIterable, Identifiable {
         case general
         case editor
+        case transfers
         case backups
         case updates
 
@@ -15,6 +17,7 @@ struct TallySettings: View {
             switch self {
             case .general: "General"
             case .editor: "Editor"
+            case .transfers: "Transfers"
             case .backups: "Backups"
             case .updates: "Updates"
             }
@@ -28,6 +31,7 @@ struct TallySettings: View {
         switch tab {
         case .general: [nil, "Shortcut"]
         case .editor: ["Editor", "Results"]
+        case .transfers: ["Your Bank Account", "Note Images"]
         case .backups: ["Automatic Backups", "Snapshots & Recovery"]
         case .updates: ["Automatic Checks", "Software Update"]
         }
@@ -66,6 +70,8 @@ struct TallySettings: View {
                     generalPane(preferences: preferences)
                 case .editor:
                     editorPane(preferences: preferences)
+                case .transfers:
+                    transfersPane(preferences: preferences)
                 case .backups:
                     backupsPane
                 case .updates:
@@ -227,6 +233,61 @@ struct TallySettings: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
+            }
+        }
+    }
+
+    private func transfersPane(preferences: TallyPreferences) -> some View {
+        @Bindable var preferences = preferences
+        let headings = Self.groupHeadings(for: .transfers)
+        let isComplete = preferences.transferAccount != nil
+
+        return VStack(alignment: .leading, spacing: 11) {
+            settingsGroup(headings[0]) {
+                settingsPickerRow("Bank", selection: $preferences.transferBankBIN) {
+                    Text("Choose…").tag(String?.none)
+                    ForEach(VietnameseBank.all) { bank in
+                        Text(bank.name).tag(String?.some(bank.bin))
+                    }
+                }
+                groupDivider
+                SettingsFieldRow(title: "Account Number", text: $preferences.transferAccountNumber, prompt: "Required",
+                                 problem: TransferAccount.numberProblem(preferences.transferAccountNumber),
+                                 errorColor: errorForegroundStyle, cleaned: TransferAccount.cleanedNumber)
+                groupDivider
+                SettingsFieldRow(title: "Account Holder", text: $preferences.transferHolderName, prompt: "Optional",
+                                 errorColor: errorForegroundStyle)
+                groupDivider
+                SettingsFieldRow(title: "My Tag", text: $preferences.transferTag, prompt: "#an",
+                                 problem: TransferAccount.tagProblem(preferences.transferTag),
+                                 errorColor: errorForegroundStyle, cleaned: TransferAccount.cleanedTag)
+                groupDivider
+                settingsNote("My Tag is the tag that means you in lines such as chia đều #an #minh. These details stay on this Mac.")
+            }
+
+            settingsGroup(headings[1]) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Add transfer QR codes to note images")
+                            .accessibilityHidden(true)
+                        Text("Copy as Image and Export as PNG add a code for each person who owes you. "
+                             + "Anyone who gets the image can read your bank, account number, and name. "
+                             + "Turning this off affects new images only."
+                             + (isComplete ? "" : " Fill in the bank, account number, and tag first."))
+                            .font(.caption)
+                            .foregroundStyle(.dimmed)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    Toggle("Add transfer QR codes to note images", isOn: $preferences.addsTransferCodes)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .disabled(!isComplete)
+                        .accessibilityLabel("Add transfer QR codes to note images")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
             }
         }
     }
@@ -441,6 +502,16 @@ struct TallySettings: View {
         .padding(.vertical, 6)
     }
 
+    private func settingsNote(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.dimmed)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+    }
+
     private func settingsPickerRow<SelectionValue: Hashable, Content: View>(
         _ title: String,
         selection: Binding<SelectionValue>,
@@ -647,6 +718,52 @@ private struct SettingsWindowChrome: NSViewRepresentable {
                 window.backgroundColor = background
             }
         }
+    }
+}
+
+/// A text field with what is wrong with it, if anything, below.
+private struct SettingsFieldRow: View {
+    let title: String
+    @Binding var text: String
+    let prompt: String
+    var problem: String?
+    let errorColor: Color
+    /// What the field shows once the user is done with it.
+    var cleaned: (String) -> String = { $0 }
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 12) {
+                Text(title)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 12)
+                TextField(title, text: $text, prompt: Text(prompt))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .autocorrectionDisabled()
+                    .focused($isFocused)
+                    .onSubmit(clean)
+                    .onChange(of: isFocused) { if !isFocused { clean() } }
+                    .onDisappear(perform: clean)
+                    .frame(width: 220)
+                    .accessibilityLabel(title)
+            }
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(errorColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+
+    private func clean() {
+        let cleaned = cleaned(text)
+        if cleaned != text { text = cleaned }
     }
 }
 

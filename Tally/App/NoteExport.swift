@@ -82,6 +82,8 @@ enum NoteExportError: LocalizedError, Equatable, Sendable {
     case clipboardUnavailable
     case writeFailed(String)
     case imageTooTall(pixelHeight: Int, maxPixelHeight: Int, isSelection: Bool)
+    /// The image would fit without its transfer QR codes.
+    case transferCodesTooTall(pixelHeight: Int, maxPixelHeight: Int)
     case imageEncodingFailed
 
     var errorDescription: String? {
@@ -104,6 +106,8 @@ enum NoteExportError: LocalizedError, Equatable, Sendable {
             } else {
                 "This notepad is too long for a single image (\(pixelHeight) px tall; maximum is \(maxPixelHeight) px). Select fewer lines and try again."
             }
+        case .transferCodesTooTall(let pixelHeight, let maxPixelHeight):
+            "The transfer QR codes make this image too tall (\(pixelHeight) px; maximum is \(maxPixelHeight) px). Turn them off in Settings → Transfers, or split the group into smaller ones."
         case .imageEncodingFailed:
             "Couldn’t render the notepad image."
         }
@@ -223,17 +227,8 @@ enum NoteExporter {
             guard lineResult.line == sourceLine else {
                 throw NoteExportError.inconsistentEvaluation
             }
-            var formatted: String?
-            if case let .value(value) = lineResult.kind {
-                let text = services.formatter.format(
-                    value,
-                    locale: snapshot.locale,
-                    isMarketDerived: lineResult.isMarketDerived
-                )
-                if !text.isEmpty {
-                    formatted = text
-                }
-            }
+            let text = lineResult.formatted(with: services.formatter, locale: snapshot.locale)
+            let formatted: String? = text.isEmpty ? nil : text
             lines.append(NoteExportLine(number: sourceLine.number + 1, source: sourceLine.text, result: formatted))
         }
 

@@ -39,6 +39,34 @@ public struct LineReference: Equatable, Sendable {
         LineBreaks.count(in: text, NSRange(location: 0, length: offset)) + 1
     }
 
+    /// The line that contains a UTF-16 offset, with its line break, as `SourceLine.split` divides the text.
+    /// Looks only at that line, so it is cheap to call while text is laid out.
+    public static func lineRange(at offset: Int, in text: NSString) -> NSRange {
+        LineBreaks.lineRange(at: offset, in: text)
+    }
+
+    /// The lines that hold `range`, with their line breaks; a range ending right after a line break doesn't
+    /// take in the line after it.
+    public static func lineRange(covering range: NSRange, in text: NSString) -> NSRange {
+        let first = lineRange(at: range.location, in: text)
+        let last = range.length > 0 ? lineRange(at: NSMaxRange(range) - 1, in: text) : first
+        return NSUnionRange(first, last)
+    }
+
+    /// The same line without its line break.
+    public static func lineContents(at offset: Int, in text: NSString) -> NSRange {
+        let line = lineRange(at: offset, in: text)
+        var end = NSMaxRange(line)
+        while end > line.location, LineBreaks.isBreak(text.character(at: end - 1)) { end -= 1 }
+        return NSRange(location: line.location, length: end - line.location)
+    }
+
+    /// Whether a line starts at a UTF-16 offset; also true at the end of a text that ends with a line break.
+    /// Looks at two characters only.
+    public static func isLineStart(_ offset: Int, in text: NSString) -> Bool {
+        LineBreaks.isLineStart(offset, in: text)
+    }
+
     /// The UTF-16 offset where every line starts. `lineN` is the line at index N - 1.
     public static func lineStarts(in text: NSString) -> [Int] {
         LineBreaks.lineStarts(in: text)
@@ -99,6 +127,27 @@ enum LineBreaks {
             previous = unit
         }
         return count
+    }
+
+    static func isLineStart(_ offset: Int, in text: NSString) -> Bool {
+        guard offset > 0 else { return offset == 0 }
+        guard offset <= text.length, isBreak(text.character(at: offset - 1)) else { return false }
+        // Between the CR and the LF of a CRLF is inside the line break.
+        return !(offset < text.length && text.character(at: offset - 1) == 0x0D && text.character(at: offset) == 0x0A)
+    }
+
+    static func lineRange(at offset: Int, in text: NSString) -> NSRange {
+        let length = text.length
+        var start = min(max(0, offset), length)
+        // The LF of a CRLF ends the same line as its CR.
+        if start > 0, start < length, text.character(at: start) == 0x0A, text.character(at: start - 1) == 0x0D { start -= 1 }
+        while start > 0, !isBreak(text.character(at: start - 1)) { start -= 1 }
+        var end = start
+        while end < length, !isBreak(text.character(at: end)) { end += 1 }
+        if end < length {
+            end += text.character(at: end) == 0x0D && end + 1 < length && text.character(at: end + 1) == 0x0A ? 2 : 1
+        }
+        return NSRange(location: start, length: end - start)
     }
 
     static func lineStarts(in text: NSString) -> [Int] {

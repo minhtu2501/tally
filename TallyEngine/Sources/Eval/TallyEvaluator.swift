@@ -10,27 +10,26 @@ public struct TallyEvaluator: Evaluator {
     public func evaluate(_ document: String, context: EvaluationContext) throws -> [LineResult] {
         try Task.checkCancellation()
         let lines = SourceLine.split(document)
-        // Parse every line first: a name assigned anywhere in the note is a variable, not a reference.
-        var assignedNames: Set<String> = []
-        let parsedLines = try lines.map { line in
-            try Task.checkCancellation()
-            let parsed = parser.parse(line)
-            if let name = parsed.assignedName { assignedNames.insert(name) }
-            return parsed
-        }
-        var pass = EvaluationPass(context: context, now: context.clock.now, assignedNames: assignedNames)
+        let note = try ParsedNote(lines, parser: parser)
+        var pass = EvaluationPass(context: context, now: context.clock.now, assignedNames: note.assignedNames)
         var usage = MarketUsage()
         var results: [LineResult] = []
         results.reserveCapacity(lines.count)
-        for (line, parsed) in zip(lines, parsedLines) {
+        for (line, parsed) in zip(lines, note.lines) {
             try Task.checkCancellation()
-            let references = pass.references(of: parsed, on: line)
+            var references = pass.references(of: parsed, on: line)
             var kind = LineResult.Kind.comment
             var emptyReason: String?
             var isText = false
+            pass.settlement = nil
+            pass.lunar = nil
+            pass.words = nil
+            pass.wordsUnavailable = nil
+            pass.salary = nil
+            pass.salaryFailed = false
             do {
                 kind = try pass.evaluate(parsed, on: line)
-                if case .error = kind, parsed.fallsBackToText {
+                if case .error = kind, parsed.fallsBackToText, !pass.salaryFailed {
                     kind = .comment
                     isText = true
                 }
@@ -41,18 +40,31 @@ public struct TallyEvaluator: Evaluator {
                 kind = .comment
                 isText = true
             }
+            // A lunar phrase on a reference that is not a date is text, its reference uncolored.
+            if isText, parsed.lunarDisplay != nil { references = [] }
             var succeeded = false
             if case .value = kind { succeeded = true }
             let isMarketDerived = usage.visit(parsed, succeeded: succeeded)
             results.append(LineResult(
                 line: line, kind: kind, tokens: Self.marking(references, in: isText ? parsed.textTokens : parsed.tokens),
                 emptyReason: emptyReason, references: references, isMarketDerived: isMarketDerived,
-                stocks: usage.lineTickers.map(context.stocks.lookup)
+                stocks: usage.lineTickers.map(context.stocks.lookup),
+                gold: usage.lineGold.map { GoldLookup(measure: $0, quote: context.gold.quote(for: $0.type)) },
+                settlement: pass.settlement, lunar: pass.lunar,
+                words: pass.words, wordsUnavailable: pass.wordsUnavailable,
+                isAggregate: parsed.isAggregate, isSettleUp: parsed.isSettleUp,
+                salary: succeeded ? pass.salary : nil
             ))
             if case .value(let value) = kind { pass.lineValues.append(value) } else { pass.lineValues.append(nil) }
         }
         try Task.checkCancellation()
         return results
+    }
+
+    /// What a `total` and an `avg` line would show if these values were the only lines of a section:
+    /// the same conversions, the same rules for mixing values, and the same errors.
+    public static func totals(of values: [Value], context: EvaluationContext) -> Totals {
+        EvaluationPass(context: context, now: context.clock.now, assignedNames: []).totals(of: values)
     }
 
     private static func marking(_ references: [LineReference], in tokens: [Token]) -> [Token] {
@@ -63,6 +75,45 @@ public struct TallyEvaluator: Evaluator {
     }
 }
 
+/// The sum and the average of some lines, as `total` and `avg` work them out.
+public struct Totals: Equatable, Sendable {
+    /// Each is what a `total` or an `avg` line would show, or its error. The average can fail alone.
+    public let sum: Result<Value, TotalsFailure>
+    public let average: Result<Value, TotalsFailure>
+}
+
+/// Why a `total` or `avg` line has an error, with the message it shows.
+public struct TotalsFailure: Error, Equatable, Sendable {
+    public enum Reason: Equatable, Sendable {
+        /// Money in two currencies met, as `5 USD` and `7 EUR`.
+        case differentCurrencies
+        /// Quantities that don't convert met, as `1 kg` and `1 m`.
+        case incompatibleUnits
+        /// Values of different kinds met, as `5` and `7 USD`, or `10%` and `100`.
+        case differentKinds
+        /// The sum or the average went outside the supported range.
+        case outOfRange
+        case noValues
+    }
+
+    public let reason: Reason
+    public let message: String
+}
+
+private extension ParsedLine {
+    var isSettleUp: Bool {
+        if case .settleUp = kind { true } else { false }
+    }
+
+    /// Lines whose values `record` leaves out of every total.
+    var isAggregate: Bool {
+        switch kind {
+        case .aggregate, .settleUp: true
+        default: usesTagTotal
+        }
+    }
+}
+
 /// Leaves a line empty instead of marking it as an error.
 private struct EmptyResult: Error {
     let reason: String
@@ -70,6 +121,12 @@ private struct EmptyResult: Error {
 
 /// Demotes a parsed finance candidate with an undefined bare word to plain note text.
 private struct FallbackToText: Error {}
+
+/// A salary phrase that can't be worked out, as `lương gross 30 USD` or `vùng 5`. Its line shows the error even
+/// where a failed calculation is text, with a tag, after a label or before `bằng chữ`.
+private struct SalaryMistake: Error {
+    let diagnostic: Diagnostic
+}
 
 private struct EvaluationPass {
     private enum ArithmeticError: Error {
@@ -86,6 +143,30 @@ private struct EvaluationPass {
     private var section = Section()
     /// Tagged lines so far, by tag. Unlike `section`, these span the whole note.
     private var tagged: [String: Section] = [:]
+    /// Every tagged line so far that counts toward tag totals, for settle-up lines.
+    private var taggedLines: [(number: Int, tags: [String], value: Value)] = []
+    /// Where each tag's lines are in `taggedLines`, in order.
+    private var taggedLinesByTag: [String: [Int]] = [:]
+    /// What each settle-up line in this pass worked out, by its people and the last line it counted.
+    /// Lines are only ever added, so the same people and last line mean the same lines.
+    private var settlements: [SettlementKey: Result<Settlement, any Error>] = [:]
+
+    private struct SettlementKey: Hashable {
+        let people: [SettleUp.Person]
+        let lastLine: Int
+    }
+    /// What the line evaluated last settles, when it is a settle-up line.
+    var settlement: Settlement?
+    /// What the line evaluated last shows, when it is a lunar phrase.
+    var lunar: LunarResult?
+    /// The words the line evaluated last shows, when it ends in `bằng chữ`.
+    var words: AmountInWords?
+    /// Why that line has no words, when it has a value but no words for it.
+    var wordsUnavailable: String?
+    /// How the line evaluated last worked out its value, when it is a salary phrase.
+    var salary: SalaryBreakdown?
+    /// Whether the line evaluated last failed on a salary phrase.
+    var salaryFailed = false
 
     init(context: EvaluationContext, now: Date, assignedNames: Set<String>) {
         self.context = context
@@ -115,18 +196,27 @@ private struct EvaluationPass {
             case .error(let diagnostic):
                 return .error(diagnostic)
             case .expression(let expression):
-                let value = try evaluate(expression)
+                let value = try topValue(of: expression, on: parsed)
+                readInWords(value, on: parsed)
                 try record(value, from: parsed)
                 return .value(value)
             case .assignment(let name, let expression):
-                let value = try evaluate(expression)
+                let value = try topValue(of: expression, on: parsed)
+                readInWords(value, on: parsed)
                 try record(value, from: parsed)
                 variables[name] = value
                 return .value(value)
             case .aggregate(let aggregation):
                 let value = try aggregate(aggregation, of: section)
+                readInWords(value, on: parsed)
                 previous = value
                 return .value(value)
+            case .settleUp(let settleUp, _):
+                let settlement = try settle(settleUp)
+                // Like a tag total, it never counts toward another total, but `prev` is one share.
+                previous = settlement.share
+                self.settlement = settlement
+                return .value(settlement.share)
             }
         } catch is CancellationError {
             throw CancellationError()
@@ -134,8 +224,54 @@ private struct EvaluationPass {
             throw empty
         } catch is FallbackToText {
             throw FallbackToText()
+        } catch let mistake as SalaryMistake {
+            salaryFailed = true
+            return .error(diagnostic(for: mistake.diagnostic, range: lineRange))
         } catch {
             return .error(diagnostic(for: error, range: lineRange))
+        }
+    }
+
+    /// The value of a line's calculation, keeping what a salary phrase or a lunar phrase shows on hover.
+    private mutating func topValue(of expression: Expression, on line: ParsedLine) throws -> Value {
+        guard case .salary(let phrase) = expression.kind else { return try lunarValue(of: expression, on: line) }
+        let worked = try salary(phrase)
+        salary = worked.breakdown
+        return worked.value
+    }
+
+    /// The value of a lunar phrase, as `còn bao nhiêu ngày đến Tết`, and what it shows.
+    /// A variable, `prev` or `lineN` that is not a date leaves the line as text, as it was before lunar phrases;
+    /// one that is a date outside the supported years is an error, as the same date typed is.
+    private mutating func lunarValue(of expression: Expression, on line: ParsedLine) throws -> Value {
+        guard let display = line.lunarDisplay else { return try evaluate(expression) }
+        let value: Value
+        switch expression.kind {
+        case .variable, .previous:
+            do {
+                value = try evaluate(expression)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw FallbackToText()
+            }
+            guard case .date = value else { throw FallbackToText() }
+        default:
+            value = try evaluate(expression)
+        }
+        let (shown, result) = try LunarResult.make(display, of: value, now: now, context: context)
+        lunar = result
+        return shown
+    }
+
+    /// Works out the words of a line that ends in `bằng chữ`. They are only shown: the line's value counts
+    /// as it would without them, and a value without words, such as a date, shows as usual with the reason.
+    private mutating func readInWords(_ value: Value, on line: ParsedLine) {
+        guard line.isInWords else { return }
+        do {
+            words = try AmountInWords(value)
+        } catch {
+            wordsUnavailable = (error as? AmountInWords.Unreadable)?.reason
         }
     }
 
@@ -149,6 +285,8 @@ private struct EvaluationPass {
             throw empty
         } catch is FallbackToText {
             throw FallbackToText()
+        } catch let mistake as SalaryMistake {
+            throw mistake
         } catch {
             throw diagnostic(for: error, range: expression.range)
         }
@@ -208,6 +346,8 @@ private struct EvaluationPass {
         case .stock(let ticker):
             guard let quote = context.stocks.lookup(ticker).quote else { throw Diagnostic(message: "No price for \(ticker)") }
             return .money(quote.price, currencyCode: quote.currencyCode)
+        case .gold(let measure):
+            return try gold(measure)
         case .date(let expression):
             return try .date(context.dates.resolve(expression, now: now, timeZones: context.timeZones))
         case .conversion(let operand, let target):
@@ -218,6 +358,8 @@ private struct EvaluationPass {
         case .tagTotal(let aggregation, let tag):
             guard let lines = tagged[tag] else { throw EmptyResult(reason: "No lines above are tagged #\(tag).") }
             return try aggregate(aggregation, of: lines)
+        case .salary(let phrase):
+            return try salary(phrase).value
         case .finance(let operation, let principalExpr, let rateExpr, let termExpr, let termUnit, let compoundingPeriod):
             return try evaluateFinance(
                 operation,
@@ -229,6 +371,45 @@ private struct EvaluationPass {
                 range: expression.range
             )
         }
+    }
+
+    /// A salary phrase worked out, with its amount evaluated once: the breakdown, and the value in dong, of the
+    /// same kind as the amount (money for `30tr`, a number for `30000000`).
+    private func salary(_ phrase: SalaryPhrase) throws -> (breakdown: SalaryBreakdown, value: Value) {
+        // As in finance phrases, a word that holds nothing makes the line a note, not an error.
+        if case .variable(let name) = phrase.amount.kind, variables[name] == nil, !assignedNames.contains(name),
+           LineReference.target(of: name) == nil {
+            throw FallbackToText()
+        }
+        if let mistake = phrase.mistake { throw SalaryMistake(diagnostic: mistake) }
+        // An amount that fails inside the phrase, as `(1 / 0)` or `prev` on the first line, is a salary mistake too.
+        let given: Value
+        do {
+            given = try evaluate(phrase.amount)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let empty as EmptyResult {
+            throw empty
+        } catch is FallbackToText {
+            throw FallbackToText()
+        } catch let mistake as SalaryMistake {
+            throw mistake
+        } catch {
+            throw SalaryMistake(diagnostic: diagnostic(for: error, range: phrase.amount.range))
+        }
+        let amount: Decimal
+        switch given {
+        case .number(let value), .money(let value, "VND"):
+            amount = value
+        default:
+            throw SalaryMistake(diagnostic: Diagnostic(message: "A salary is an amount in dong", range: phrase.amount.range))
+        }
+        guard amount >= 0 else {
+            throw SalaryMistake(diagnostic: Diagnostic(message: "A salary can't be negative", range: phrase.amount.range))
+        }
+        let breakdown = SalaryBreakdown(direction: phrase.direction, amount: amount, dependants: phrase.dependants,
+                                        region: phrase.region, law: .inForce(on: now))
+        return (breakdown, given.withAmount(breakdown.result))
     }
 
     private func evaluateFinance(
@@ -465,7 +646,29 @@ private struct EvaluationPass {
         return value
     }
 
+    /// The price of one weight of gold, in dong.
+    private func gold(_ measure: GoldMeasure) throws -> Value {
+        guard let quote = context.gold.quote(for: measure.type) else {
+            throw Diagnostic(message: "No price for \(measure.type.name)")
+        }
+        return .money(DecimalArithmetic.multiply(quote.price(measure.side), measure.weight.perLuong), currencyCode: "VND")
+    }
+
     private func convert(_ value: Value, to target: ConversionTarget) throws -> Value {
+        if case .gold(let measure, let word) = target {
+            // A plain number is an amount of dong, as in `50tr sang chỉ vàng`.
+            let dong: Decimal
+            switch value {
+            case .number(let amount): dong = amount
+            case .money: dong = try convert(value, to: .currency("VND")).amount
+            default:
+                // A date or a weight is no amount of gold, so the line reads as it would without gold.
+                guard let word else { throw FallbackToText() }
+                return try convert(value, to: .symbol(word))
+            }
+            guard case .money(let price, _) = try gold(measure), price > 0 else { throw Diagnostic(message: "No price for gold") }
+            return .quantity(DecimalArithmetic.divide(dong, price), unit: measure.weight.unit)
+        }
         switch (value, target) {
         case (.quantity(let amount, let source), .unit(let symbol)),
              (.quantity(let amount, let source), .symbol(let symbol)):
@@ -560,6 +763,8 @@ private struct EvaluationPass {
         var sum: Value?
         var count = 0
         var failure: String?
+        /// Why the line that set `failure` couldn't be added.
+        var failureReason: TotalsFailure.Reason?
     }
 
     private mutating func record(_ value: Value, from line: ParsedLine) throws {
@@ -567,6 +772,10 @@ private struct EvaluationPass {
         if !line.usesTagTotal {
             section = try adding(value, to: section)
             for tag in line.tags { tagged[tag] = try adding(value, to: tagged[tag] ?? Section()) }
+            if !line.tags.isEmpty {
+                for tag in line.tags { taggedLinesByTag[tag, default: []].append(taggedLines.count) }
+                taggedLines.append((lineValues.count + 1, line.tags, value))
+            }
         }
         previous = value
     }
@@ -585,8 +794,95 @@ private struct EvaluationPass {
             throw CancellationError()
         } catch {
             section.failure = diagnostic(for: error, range: .init(location: 0, length: 0)).message
+            section.failureReason = Self.reason(adding: value, to: section.sum)
         }
         return section
+    }
+
+    /// Why `value` couldn't be added to `sum`: the two values the addition stopped at.
+    private static func reason(adding value: Value, to sum: Value?) -> TotalsFailure.Reason {
+        switch (sum, value) {
+        case (.money(_, let code)?, .money(_, let other)) where code != other: .differentCurrencies
+        case (.quantity(_, let unit)?, .quantity(_, let other)) where unit.dimension != other.dimension: .incompatibleUnits
+        case (.number?, .number), (.percentage?, .percentage), (.money?, .money), (.quantity?, .quantity), (nil, _): .outOfRange
+        default: .differentKinds
+        }
+    }
+
+    /// Splits every tagged line above that names one of the people equally among them. Settle-up lines
+    /// with the same people and the same lines share the work.
+    private mutating func settle(_ settleUp: SettleUp) throws -> Settlement {
+        let people = settleUp.people
+        let found = people.map { taggedLinesByTag[$0.tag] ?? [] }
+        guard let lastLine = found.compactMap(\.last).max() else {
+            throw EmptyResult(reason: "No lines above are tagged \(Self.list(people.map { "#\($0.name)" }, joinedBy: "or")).")
+        }
+        let key = SettlementKey(people: people, lastLine: lastLine)
+        if let settled = settlements[key] { return try settled.get() }
+        let lines = Set(found.joined()).sorted().map { taggedLines[$0] }
+        let settled = Result { try settle(people, lines: lines) }
+        settlements[key] = settled
+        return try settled.get()
+    }
+
+    private func settle(_ people: [SettleUp.Person], lines: [(number: Int, tags: [String], value: Value)]) throws -> Settlement {
+        let position = Dictionary(people.enumerated().map { ($1.tag, $0) }, uniquingKeysWith: { first, _ in first })
+        func listed(_ tags: [String]) -> [Int] { tags.compactMap { position[$0] } }
+        if let line = lines.first(where: { listed($0.tags).count > 1 }) {
+            let names = Self.list(listed(line.tags).sorted().map { "#\(people[$0].name)" }, joinedBy: "and")
+            throw EmptyResult(reason: "Line \(line.number) is tagged \(names), so it isn't clear who paid. "
+                              + "Keep one of these tags on that line to split the costs.")
+        }
+        // The same rules as a total: each line is added in the unit of the first one, converted on its own,
+        // mixed currencies don't add up, and a sum that goes out of range on the way is an error even if
+        // later lines bring it back.
+        let zero = lines[0].value.withAmount(0)
+        var paid = [Decimal](repeating: 0, count: people.count)
+        var running = Decimal(0)
+        for line in lines {
+            let amount: Decimal
+            do {
+                amount = try checked(combine(.add, zero, line.value)).amount
+            } catch {
+                throw Diagnostic(message: "Cannot split these lines: \(diagnostic(for: error, range: .init(location: 0, length: 0)).message)")
+            }
+            let person = listed(line.tags)[0]
+            running += amount
+            paid[person] += amount
+            guard !running.isNaN, !paid[person].isNaN else { throw Diagnostic(message: "Result is outside the supported range") }
+        }
+        // The finest step the results formatter rounds balances of one or more to.
+        let stepDigits = switch zero {
+        case .money(_, let code) where CoinCatalog.isCoin(code): TallyFormatter.coinFractionDigits
+        case .percentage: TallyFormatter.numberFractionDigits + 2
+        default: max(TallyFormatter.numberFractionDigits, TallyFormatter.moneyFractionDigits)
+        }
+        guard let settlement = Settlement.evenSplit(names: people.map(\.name), paid: paid, lineCount: lines.count,
+                                                    template: zero, stepDigits: stepDigits)
+        else { throw Diagnostic(message: "Result is outside the supported range") }
+        return settlement
+    }
+
+    private static func list(_ items: [String], joinedBy word: String) -> String {
+        guard items.count > 1 else { return items.first ?? "" }
+        return items.dropLast().joined(separator: ", ") + " \(word) " + items[items.count - 1]
+    }
+
+    /// A section of only these values, then its `total` and `avg`.
+    func totals(of values: [Value]) -> Totals {
+        var section = Section()
+        // Only cancellation throws here, and nothing cancels this.
+        for value in values { section = (try? adding(value, to: section)) ?? section }
+        func result(_ aggregation: Aggregation) -> Result<Value, TotalsFailure> {
+            do {
+                return .success(try aggregate(aggregation, of: section))
+            } catch {
+                let message = diagnostic(for: error, range: .init(location: 0, length: 0)).message
+                let reason = section.failureReason ?? (section.sum == nil ? .noValues : .outOfRange)
+                return .failure(TotalsFailure(reason: reason, message: message))
+            }
+        }
+        return Totals(sum: result(.total), average: result(.average))
     }
 
     private func aggregate(_ aggregation: Aggregation, of section: Section) throws -> Value {

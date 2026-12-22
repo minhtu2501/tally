@@ -81,9 +81,9 @@ final class NotesMenuTests: XCTestCase {
     }
 
     func testToolbarButtonTruncatesLongTitles() throws {
-        let library = NoteLibrary(root: root, defaults: defaults)
-        library.rename(try XCTUnwrap(library.selected), to: String(repeating: "Very long notepad title ", count: 10))
-        let host = NSHostingView(rootView: NotesMenuButton(library: library) { _ in })
+        let workspace = TallyWorkspace(root: root, defaults: defaults, showsMenuBarItem: false)
+        workspace.library.rename(try XCTUnwrap(workspace.library.selected), to: String(repeating: "Very long notepad title ", count: 10))
+        let host = NSHostingView(rootView: NotesMenuButton(workspace: workspace) { _ in })
         XCTAssertGreaterThan(host.fittingSize.width, 60)
         XCTAssertLessThan(host.fittingSize.width, 300, "The title is capped so the toolbar keeps room for the editor")
     }

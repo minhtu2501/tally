@@ -32,11 +32,48 @@ final class TallyEditorView: NSView {
     /// The view is changing text itself, so there is nothing for references to follow.
     private var isRewriting = false
     private var isReplacingInsideLines = false
+    /// Settle-up results and amounts in words that take several rows, by the offset of their line, and the rows' height.
+    /// The layout manager makes room below such a line for the rows its own text doesn't cover.
+    private var resultRows: [Int: [String]] = [:] {
+        didSet { resultRowStarts = resultRows.keys.sorted() }
+    }
+    private var resultRowAdvance: CGFloat = 0
+    /// What `resultRows` was worked out for; it is worked out again when any of these change.
+    private var resultRowsBasis: (results: [EditorPresentation.Result], width: CGFloat, font: NSFont)?
+    /// The rows of each result text measured at `resultRowsBasis`'s width and font, so an edit elsewhere
+    /// doesn't measure every one of these results again.
+    private var measuredRows: [String: [String]] = [:]
+    private var measuredRowsBasis: (width: CGFloat, font: NSFont)?
+    /// The lines in `resultRows`, in order, for the layout manager's delegate.
+    private var resultRowStarts: [Int] = []
 
     /// Reports divider changes; `nil` restores the default. `finished` is false while dragging.
     var onResultsResize: ((_ width: CGFloat?, _ finished: Bool) -> Void)?
     /// Reports text selection changes so menus can reflect full-line selections.
     var onSelectionChange: ((NSRange) -> Void)?
+    /// Reports the sum of the selected lines whenever it appears, changes or goes away. The first one set
+    /// hears at once what this editor has, so a new editor replaces whatever an old one reported.
+    var onSelectionTotalChange: ((SelectionTotal?) -> Void)? {
+        didSet {
+            guard !hasReportedSelectionTotal, let onSelectionTotalChange else { return }
+            hasReportedSelectionTotal = true
+            onSelectionTotalChange(selectionTotal)
+        }
+    }
+    private var hasReportedSelectionTotal = false
+    /// Adds up the selected lines; nil until the editor has its engine services.
+    var selectionTotaling: SelectionTotaling? {
+        didSet { updateSelectionTotal(force: true) }
+    }
+    /// The count, sum and average of the lines the selection touches, when it touches two or more results.
+    private(set) var selectionTotal: SelectionTotal?
+    /// Which results the last selection total covered, so dragging within the same lines adds up nothing.
+    private var selectionTotalSpans: [Range<Int>]?
+    /// Advanced by every edit that changes characters, and only by those.
+    private(set) var textRevision = 0
+    /// The text revision the shown results were evaluated for. Results moved along with an edit still hold
+    /// the old amounts, so the selection total waits for results of exactly the current revision.
+    private var resultsRevision = 0
 
     /// Where results are copied; tests keep the user's clipboard out of it.
     var pasteboard: NSPasteboard {
@@ -54,6 +91,7 @@ final class TallyEditorView: NSView {
         textView = NSTextView(frame: .zero, textContainer: container)
         super.init(frame: .zero)
         storage.delegate = self
+        layout.delegate = self
 
         container.widthTracksTextView = true
         container.lineFragmentPadding = 0
@@ -169,7 +207,9 @@ final class TallyEditorView: NSView {
         guard let rect = fragmentRect(at: anchor.character) else { return }
         let clip = scrollView.contentView
         var target = clip.bounds
-        target.origin.y = rect.minY + anchor.offset
+        // A row that got shorter, such as a line whose result rows went away, keeps the view at its end
+        // instead of past the lines after it.
+        target.origin.y = rect.minY + min(anchor.offset, rect.height)
         let y = clip.constrainBoundsRect(target).minY
         guard abs(y - clip.bounds.minY) > 0.01 else { return }
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
@@ -199,6 +239,7 @@ final class TallyEditorView: NSView {
         gutter.setPalette(palette)
         lineNumbers.setPalette(palette)
         notice.setPalette(palette)
+        needsLayout = true
     }
 
     /// Colors the whole note, or only the highlights that touch `range`.
@@ -352,6 +393,7 @@ final class TallyEditorView: NSView {
         editedLines = editedLines.map { shift($0) }
         uncoloredText = uncoloredText.map { shift($0) }
         gutter.moveRows { shift($0) }
+        moveResultRows { shift($0) }
         let replaced = NSMutableIndexSet()
         for range in shift.newRanges {
             replaced.add(in: range)
@@ -385,9 +427,7 @@ final class TallyEditorView: NSView {
 
         var inserted = LineReference.name(forLine: source, in: text as String)
         if source == caret {
-            var end = 0
-            text.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: offset, length: 0))
-            selection = NSRange(location: end, length: 0)
+            selection = NSRange(location: NSMaxRange(LineReference.lineContents(at: offset, in: text)), length: 0)
             inserted = "\n" + inserted
         } else {
             let spaces = CharacterSet.whitespacesAndNewlines
@@ -478,7 +518,10 @@ final class TallyEditorView: NSView {
         return layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
     }
 
-    func show(_ presentation: EditorPresentation) {
+    /// Shows the results evaluated for text revision `revision`, the current one when nil.
+    func show(_ presentation: EditorPresentation, forTextRevision revision: Int? = nil) {
+        resultsRevision = revision ?? textRevision
+        defer { updateSelectionTotal(force: true) }
         // Even the same results must color the edited lines: new text has no color yet, and text whose
         // highlight the edit broke still has its old one.
         guard presentation != self.presentation || editedLines != nil else { return }
@@ -495,8 +538,12 @@ final class TallyEditorView: NSView {
     /// Moves the shown results and colors with an edit, before anything is drawn for it.
     fileprivate func textStorageEdited(_ storage: NSTextStorage, range: NSRange, changeInLength delta: Int) {
         lineStarts = nil
+        selectionTotalSpans = nil
         // `replaceInsideLines` moves everything once, after its last replacement.
-        guard !isReplacingInsideLines else { return }
+        guard !isReplacingInsideLines else {
+            textChanged()
+            return
+        }
         let text = (storage.string as NSString).copy() as! NSString
         let replaced = range
         let range = charactersChanged(in: range, changeInLength: delta, of: text)
@@ -507,14 +554,16 @@ final class TallyEditorView: NSView {
             needsLayout = true
             return
         }
+        textChanged()
         let oldRange = NSRange(location: range.location, length: range.length - delta)
-        let isLineStart = { (offset: Int) in
-            offset == 0 || (offset <= text.length && text.character(at: offset - 1) == 0x0A)
-        }
+        let isLineStart = { (offset: Int) in LineReference.isLineStart(offset, in: text) }
         notice.dismiss()
         followReferences(replacing: oldRange, newLength: range.length, in: text)
         presentation = presentation.adjusted(replacing: oldRange, newLength: range.length, isLineStart: isLineStart)
         gutter.moveRows {
+            EditorPresentation.adjustedLineOffset($0, replacing: oldRange, newLength: range.length, isLineStart: isLineStart)
+        }
+        moveResultRows {
             EditorPresentation.adjustedLineOffset($0, replacing: oldRange, newLength: range.length, isLineStart: isLineStart)
         }
         // The layout manager hears about this edit only after it ends, so its colors have to wait for
@@ -528,9 +577,97 @@ final class TallyEditorView: NSView {
         // A line break also edits the line after it, whose text may have the color of the line it left.
         let affected = NSRange(location: range.location, length: min(range.length + 1, text.length - range.location))
         // Replaced text lost its color even where it stayed the same.
-        let lines = text.lineRange(for: NSUnionRange(affected, replaced))
+        let lines = LineReference.lineRange(covering: NSUnionRange(affected, replaced), in: text)
         editedLines = editedLines.map { NSUnionRange(moved($0), lines) } ?? lines
         needsLayout = true
+    }
+
+    /// Keeps results on several rows attached to their lines through an edit, as the layout manager
+    /// lays the edited text out again before the next evaluation.
+    private func moveResultRows(_ offset: (Int) -> Int?) {
+        guard !resultRows.isEmpty else { return }
+        var moved: [Int: [String]] = [:]
+        for (old, rows) in resultRows.sorted(by: { $0.key > $1.key }) {
+            if let new = offset(old), moved[new] == nil { moved[new] = rows }
+        }
+        resultRows = moved
+        resultRowsBasis = nil
+    }
+
+    /// Works out which settle-up results and amounts in words need several rows at the current width and font, and has the
+    /// layout manager make room below the lines whose number of rows changed.
+    private func updateResultRows() {
+        guard let editorFont, let layout = textView.layoutManager, let container = textView.textContainer else { return }
+        let width = gutter.titleWidth()
+        let candidates = presentation.results.filter(\.mayTakeRows)
+        if let basis = resultRowsBasis, basis.width == width, basis.font == editorFont, basis.results == candidates { return }
+        let sameMeasure = measuredRowsBasis.map { $0.width == width && $0.font == editorFont } ?? false
+        resultRowsBasis = (candidates, width, editorFont)
+        measuredRowsBasis = (width, editorFont)
+
+        var rows: [Int: [String]] = [:]
+        var measured: [String: [String]] = [:]
+        for result in candidates {
+            let lines = measured[result.text] ?? (sameMeasure ? measuredRows[result.text] : nil)
+                ?? ResultRows.rows(for: result.text, parts: result.rowParts, isTransfers: !result.isInWords, font: editorFont, width: width)
+            measured[result.text] = lines
+            // One shortened transfer is a row of its own too, though it needs no room.
+            if lines != [result.text] { rows[result.lineOffset] = lines }
+        }
+        measuredRows = measured
+        let advance = ceil(layout.defaultLineHeight(for: editorFont))
+        let changed = Set(rows.keys).union(resultRows.keys).filter {
+            rows[$0]?.count != resultRows[$0]?.count || (advance != resultRowAdvance && rows[$0] != nil)
+        }
+        guard !changed.isEmpty else {
+            resultRows = rows
+            return
+        }
+        // Room that comes or goes above the visible text must not move it.
+        let firstVisible = visibleCharacters(layout, in: container).location
+        let anchor = changed.contains { $0 < firstVisible } ? scrollAnchor() : nil
+        resultRows = rows
+        resultRowAdvance = advance
+        let text = textView.string as NSString
+        for offset in changed.sorted() where offset < text.length {
+            layout.invalidateLayout(forCharacterRange: LineReference.lineRange(at: offset, in: text), actualCharacterRange: nil)
+        }
+        if let anchor { restore(anchor) }
+    }
+
+    /// Makes the last line fragment of a line whose result takes several rows tall enough for them,
+    /// counting the rows the line's own wrapped text already covers.
+    fileprivate func makeRoomForResultRows(
+        _ layout: NSLayoutManager, fragment: inout NSRect, used: inout NSRect, glyphs: NSRange
+    ) -> Bool {
+        guard !resultRowStarts.isEmpty, let storage = layout.textStorage else { return false }
+        let text = storage.string as NSString
+        let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        // Only the last row of a source line, as the evaluator divides the text, gets room; TextKit also
+        // ends a row inside a paragraph, as at U+2028. Two characters tell.
+        let end = NSMaxRange(characters)
+        guard end == text.length || LineReference.isLineStart(end, in: text) else { return false }
+        // The nearest line with rows at or above this row; it is this row's line only if it ends here.
+        // Only that line, one with a result on several rows, is read, never a long line of prose.
+        var low = 0, high = resultRowStarts.count
+        while low < high {
+            let middle = (low + high) / 2
+            if resultRowStarts[middle] <= characters.location { low = middle + 1 } else { high = middle }
+        }
+        guard low > 0, let rows = resultRows[resultRowStarts[low - 1]] else { return false }
+        let paragraph = LineReference.lineRange(at: resultRowStarts[low - 1], in: text)
+        guard NSMaxRange(paragraph) == end else { return false }
+        var top = fragment.minY
+        if paragraph.location < characters.location {
+            let first = layout.glyphIndexForCharacter(at: paragraph.location)
+            top = layout.lineFragmentRect(forGlyphAt: first, effectiveRange: nil, withoutAdditionalLayout: true).minY
+        }
+        let extra = top + CGFloat(rows.count) * resultRowAdvance - fragment.maxY
+        guard extra > 0 else { return false }
+        fragment.size.height += extra
+        // The text view is as tall as the used text, so the last line's rows count as used.
+        if NSMaxRange(paragraph) == text.length { used.size.height += extra }
+        return true
     }
 
     override func layout() {
@@ -554,6 +691,7 @@ final class TallyEditorView: NSView {
         )
         scrollView.layoutSubtreeIfNeeded()
         if let anchor { restore(anchor) }
+        updateResultRows()
         updateLineNumbers()
         updateGutter()
     }
@@ -566,6 +704,36 @@ final class TallyEditorView: NSView {
     @objc private func selectionChanged() {
         needsLayout = true
         onSelectionChange?(textView.selectedRange())
+        updateSelectionTotal(force: false)
+    }
+
+    /// Adds up the selected lines from the results already shown; nothing is evaluated again.
+    /// `force` after the results or their formatting change; otherwise the same lines keep their total.
+    private func updateSelectionTotal(force: Bool) {
+        let selections = textView.selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        var total: SelectionTotal?
+        if !selections.isEmpty, let selectionTotaling, isPresentationCurrent {
+            let spans = SelectionTotaling.touched(presentation.results, lineStarts: currentLineStarts(), selections: selections)
+            if !force, spans == selectionTotalSpans { return }
+            selectionTotalSpans = spans
+            total = selectionTotaling.total(of: presentation.results, in: spans)
+        } else {
+            selectionTotalSpans = nil
+        }
+        guard total != selectionTotal else { return }
+        selectionTotal = total
+        onSelectionTotalChange?(total)
+    }
+
+    /// Whether the shown results were evaluated for the text as it is now.
+    private var isPresentationCurrent: Bool { resultsRevision == textRevision }
+
+    /// Characters changed: the shown results are for older text until the next evaluation is published.
+    private func textChanged() {
+        textRevision += 1
+        guard selectionTotal != nil else { return }
+        selectionTotal = nil
+        onSelectionTotalChange?(nil)
     }
 
     private func currentLineStarts() -> [Int] {
@@ -627,17 +795,22 @@ final class TallyEditorView: NSView {
         let origin = textView.textContainerOrigin
         let visibleCharacters = visibleCharacters(layout, in: container)
         let end = NSMaxRange(visibleCharacters)
+        // The rows of a result can show below its line after the line itself has scrolled away.
+        let firstLine = resultRows.isEmpty ? visibleCharacters.location
+            : LineReference.lineRange(at: visibleCharacters.location, in: textView.string as NSString).location
         func visibleRows(_ results: [EditorPresentation.Result]) -> [ResultGutter.Row] {
             var rows: [ResultGutter.Row] = []
             for result in results {
-                guard result.lineOffset >= visibleCharacters.location else { continue }
+                guard result.lineOffset >= firstLine else { continue }
                 guard result.lineOffset < end else { break }
                 let glyph = layout.glyphIndexForCharacter(at: result.lineOffset)
-                let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                var fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
                     .offsetBy(dx: origin.x, dy: origin.y)
+                let lines = result.mayTakeRows ? resultRows[result.lineOffset] ?? [] : []
+                if !lines.isEmpty { fragment.size.height = CGFloat(lines.count) * resultRowAdvance }
                 let rect = textView.convert(fragment, to: gutter)
                 if rect.maxY > gutter.bounds.minY, rect.minY < gutter.bounds.maxY {
-                    rows.append(ResultGutter.Row(result: result, rect: rect))
+                    rows.append(ResultGutter.Row(result: result, rect: rect, lines: lines, lineHeight: resultRowAdvance))
                 }
             }
             return rows
@@ -668,6 +841,19 @@ extension TallyEditorView: NSTextStorageDelegate {
     }
 }
 
+extension TallyEditorView: NSLayoutManagerDelegate {
+    nonisolated func layoutManager(
+        _ layoutManager: NSLayoutManager, shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<NSRect>,
+        lineFragmentUsedRect: UnsafeMutablePointer<NSRect>, baselineOffset: UnsafeMutablePointer<CGFloat>,
+        in textContainer: NSTextContainer, forGlyphRange glyphRange: NSRange
+    ) -> Bool {
+        MainActor.assumeIsolated {
+            makeRoomForResultRows(layoutManager, fragment: &lineFragmentRect.pointee, used: &lineFragmentUsedRect.pointee,
+                                  glyphs: glyphRange)
+        }
+    }
+}
+
 /// Tooltips for parts of a view. Views don't retain tooltip owners, so this does.
 @MainActor
 private struct HelpAreas {
@@ -693,6 +879,11 @@ private struct HelpAreas {
 @MainActor
 private final class ResultButton: NSButton {
     var lineOffset = 0
+    /// The whole result, also when it is shown on several rows.
+    var resultText = ""
+    /// What the title shows when it is on several rows: the rows, font, line height and width it was made for.
+    /// `setPalette` clears it.
+    var rowsKey: [AnyHashable]?
     private(set) var isCommandClick = false
 
     override func mouseDown(with event: NSEvent) {
@@ -707,6 +898,9 @@ private final class ResultGutter: NSView {
     struct Row {
         let result: EditorPresentation.Result
         let rect: NSRect
+        /// The rows of a result that takes several, each `lineHeight` tall; empty for one row.
+        var lines: [String] = []
+        var lineHeight: CGFloat = 0
     }
 
     weak var scrollView: NSScrollView?
@@ -718,6 +912,8 @@ private final class ResultGutter: NSView {
     private var explanationHelp = HelpAreas()
     private let horizontalInset: CGFloat = 14
     private var palette = ColorTheme.standard.palette
+    /// Measures the room for a title; an empty title gets none.
+    private let measuringButton = ResultButton(title: "0", target: nil, action: nil)
 
     init() {
         super.init(frame: .zero)
@@ -725,6 +921,8 @@ private final class ResultGutter: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Results")
+        measuringButton.isBordered = false
+        measuringButton.alignment = .right
     }
 
     @available(*, unavailable)
@@ -742,7 +940,10 @@ private final class ResultGutter: NSView {
 
     func setPalette(_ palette: ThemePalette) {
         self.palette = palette
-        for button in buttons.values { button.contentTintColor = palette.result }
+        for button in buttons.values {
+            button.contentTintColor = palette.result
+            button.rowsKey = nil
+        }
         needsDisplay = true
     }
 
@@ -767,6 +968,14 @@ private final class ResultGutter: NSView {
 
     func rowFrame(atLine offset: Int) -> NSRect? { buttons[offset]?.frame }
 
+    /// The width a result's text has in the column, the same for every row.
+    func titleWidth() -> CGFloat {
+        let inset = min(horizontalInset, bounds.width / 8)
+        let labelWidth = max(0, bounds.width - 2 * inset)
+        measuringButton.frame = NSRect(x: 0, y: 0, width: labelWidth, height: 18)
+        return (measuringButton.cell as? NSButtonCell)?.titleRect(forBounds: measuringButton.bounds).width ?? labelWidth
+    }
+
     func display(_ rows: [Row], explanations: [Row], font: NSFont?) {
         explanationHelp.show(explanations.map {
             HelpAreas.Area(rect: NSRect(x: 0, y: $0.rect.minY, width: bounds.width, height: $0.rect.height), text: $0.result.text)
@@ -775,22 +984,30 @@ private final class ResultGutter: NSView {
         var next: [Int: ResultButton] = [:]
         let inset = min(horizontalInset, bounds.width / 8)
         let labelWidth = bounds.width - 2 * inset
+        let available = titleWidth()
 
         for row in rows {
             let result = row.result
             let button = remaining.removeValue(forKey: result.lineOffset) ?? makeButton()
             let copyHelp = "Click to reuse on a line below. ⌘-click to copy \(result.text)"
             let help = result.detail.map { "\($0)\n\n\(copyHelp)" } ?? copyHelp
-            if button.title != result.text || button.toolTip != help {
-                button.title = result.text
+            if button.resultText != result.text || button.toolTip != help {
+                button.resultText = result.text
                 button.toolTip = help
                 button.setAccessibilityLabel("Result, \(result.text)")
             }
             button.lineOffset = result.lineOffset
             button.frame = NSRect(x: inset, y: row.rect.minY, width: labelWidth, height: row.rect.height)
-            if let font {
-                let available = (button.cell as? NSButtonCell)?.titleRect(forBounds: button.bounds).width ?? labelWidth
-                button.font = fittedFont(font, for: result.text, width: available)
+            if let font, !row.lines.isEmpty {
+                showRows(row.lines, lineHeight: row.lineHeight, in: button, font: font, width: available)
+            } else {
+                if button.rowsKey != nil || button.title != result.text {
+                    button.rowsKey = nil
+                    button.title = result.text
+                    button.cell?.wraps = false
+                    button.lineBreakMode = .byTruncatingTail
+                }
+                if let font { button.font = fittedFont(font, for: result.text, width: available) }
             }
             next[result.lineOffset] = button
         }
@@ -802,10 +1019,30 @@ private final class ResultGutter: NSView {
     }
 
     private func fittedFont(_ font: NSFont, for title: String, width: CGFloat) -> NSFont {
-        let titleWidth = ceil((title as NSString).size(withAttributes: [.font: font]).width)
-        guard titleWidth > width, width > 0 else { return font }
-        let readableSize = max(min(12, font.pointSize), font.pointSize * 0.8)
-        return NSFont(descriptor: font.fontDescriptor, size: max(readableSize, font.pointSize * width / titleWidth)) ?? font
+        ResultRows.fittedFont(font, for: title, width: width)
+    }
+
+    /// One row under another, right-aligned, each as tall as a line of text, in the size that fits the widest.
+    private func showRows(_ lines: [String], lineHeight: CGFloat, in button: ResultButton, font: NSFont, width: CGFloat) {
+        let fitted = lines.map { fittedFont(font, for: $0, width: width) }.min { $0.pointSize < $1.pointSize } ?? font
+        let key: [AnyHashable] = [lines, fitted, lineHeight, width]
+        guard button.rowsKey != key else { return }
+        button.rowsKey = key
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .right
+        paragraph.lineBreakMode = .byTruncatingTail
+        paragraph.minimumLineHeight = lineHeight
+        paragraph.maximumLineHeight = lineHeight
+        // Centered in each row, as a single result is in its line.
+        let lift = (lineHeight - ceil(NSLayoutManager().defaultLineHeight(for: fitted))) / 2
+        button.cell?.wraps = true
+        button.lineBreakMode = .byClipping
+        button.attributedTitle = NSAttributedString(string: lines.joined(separator: "\n"), attributes: [
+            .font: fitted,
+            .foregroundColor: palette.result ?? NSColor.controlTextColor,
+            .paragraphStyle: paragraph,
+            .baselineOffset: max(0, lift),
+        ])
     }
 
     private func makeButton() -> ResultButton {
@@ -854,7 +1091,7 @@ private final class ResultGutter: NSView {
 
     private func copy(_ button: ResultButton) {
         pasteboard.clearContents()
-        pasteboard.setString(button.title, forType: .string)
+        pasteboard.setString(button.resultText, forType: .string)
         copied(button.lineOffset)
     }
 }

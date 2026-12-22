@@ -20,7 +20,7 @@ final class StockResultTests: XCTestCase {
 
     func testBlankStockResultKeepsItsExplanation() throws {
         let shown = try presentation(results(for: "5 + 5\n100 $FPT\nplain words here"))
-        XCTAssertEqual(shown.results, [.init(lineOffset: 0, text: "10")])
+        XCTAssertEqual(shown.results, [.init(lineOffset: 0, text: "10", value: .number(10))])
         XCTAssertEqual(shown.explanations, [.init(lineOffset: 6, text: "No price for $FPT yet.")])
     }
 

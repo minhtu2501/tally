@@ -77,16 +77,18 @@ final class NoteLibrary {
         }
     }
 
+    /// Adds a note, selects it and saves it. The title gets a number when another note has it
+    /// (`Untitled 2`); a template passes its name and text.
     @discardableResult
-    func create() -> TallyNote {
+    func create(title base: String = "Untitled", text: String = "") -> TallyNote {
         let titles = Set(notes.map(\.title))
-        var title = "Untitled"
+        var title = base
         var suffix = 2
         while titles.contains(title) {
-            title = "Untitled \(suffix)"
+            title = "\(base) \(suffix)"
             suffix += 1
         }
-        let note = TallyNote(title: title)
+        let note = TallyNote(title: title, text: text)
         notes.append(note)
         save(note)
         select(note.id)

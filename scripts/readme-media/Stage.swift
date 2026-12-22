@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TallyEngine
 
 /// One of Tally's real views in a window that never goes on screen. The views draw themselves, and
 /// every result comes from the real engine.
@@ -49,7 +50,7 @@ final class Stage {
                 contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false
             )
-            let host = NSHostingController(rootView: TallyWindow(workspace: workspace))
+            let host = NSHostingController(rootView: TallyWindow(workspace: workspace).environment(\.controlActiveState, .key))
             host.sizingOptions = []
             host.sceneBridgingOptions = [.toolbars, .title]
             window.contentViewController = host
@@ -97,6 +98,22 @@ final class Stage {
         textView.setSelectedRange(NSRange(location: NSMaxRange(range(of: text)), length: 0))
     }
 
+    /// Selects from the start of `start` through the end of `end`, and waits for the selection readout.
+    func select(from start: String, through end: String) {
+        let first = range(of: start), last = range(of: end)
+        textView.setSelectedRange(NSRange(location: first.location, length: NSMaxRange(last) - first.location))
+        wait(0.25)
+    }
+
+    /// Opens a ready-made note from `template` through the same workspace entry point as New from Template.
+    func openTemplate(_ template: NoteTemplate) {
+        workspace.createNote(from: template, on: .workspace)
+        wait(0.35)
+        workspace.focusEditor(on: .workspace)
+        textView.setSelectedRange(NSRange(location: template.cursorOffset, length: 0))
+        waitForPriceStatus()
+    }
+
     /// Clicks whatever is under `point`, which must be a result.
     func clickResult(at point: NSPoint) {
         guard let button = window.contentView!.superview!.hitTest(point) as? NSButton else { fatalError("No result at \(point)") }
@@ -112,10 +129,81 @@ final class Stage {
 
     /// Just left of a result's text, where a click counts and the pointer hides nothing, in window coordinates.
     func result(_ title: String) -> NSPoint {
-        func buttons(in view: NSView) -> [NSButton] { view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons(in: $0) } }
-        guard let button = buttons(in: editor).first(where: { $0.title == title }) else { fatalError("No result \(title)") }
+        let button = resultButton(title)
         let width = (title as NSString).size(withAttributes: [.font: button.font!]).width
         return button.convert(NSPoint(x: button.bounds.maxX - width - 18, y: button.bounds.midY), to: nil)
+    }
+
+    private func resultButton(_ title: String) -> NSButton {
+        func buttons(in view: NSView) -> [NSButton] { view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons(in: $0) } }
+        guard let button = buttons(in: editor).first(where: { $0.title == title }) else { fatalError("No result \(title)") }
+        return button
+    }
+
+    /// Draws the window with the pointer resting on a result and a tooltip showing its real hover text.
+    func imageWithResultTooltip(_ title: String) -> CGImage {
+        let button = resultButton(title)
+        guard let help = button.toolTip, !help.isEmpty else { fatalError("No tooltip for \(title)") }
+        let width = (title as NSString).size(withAttributes: [.font: button.font!]).width
+        let hoverPoint = button.convert(NSPoint(x: max(button.bounds.minX + 20, button.bounds.maxX - width - 46), y: button.bounds.midY), to: nil)
+        let base = image(pointer: Pointer(position: hoverPoint))
+        let baseSize = NSSize(width: base.width / 2, height: base.height / 2)
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+
+        let font = NSFont.toolTipsFont(ofSize: 11.5)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 2.0
+        paragraph.lineBreakMode = .byWordWrapping
+        let textColor = dark ? NSColor(white: 0.93, alpha: 1) : NSColor(white: 0.12, alpha: 1)
+        let attributed = NSAttributedString(string: help, attributes: [
+            .font: font, .foregroundColor: textColor, .paragraphStyle: paragraph,
+        ])
+        let maxTextWidth = 530.0
+        let storage = NSTextStorage(attributedString: attributed)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: maxTextWidth, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        layout.ensureLayout(for: container)
+        let used = layout.usedRect(for: container)
+
+        let padX = 14.0, padY = 11.0
+        let tipSize = NSSize(width: ceil(used.width) + 2 * padX, height: ceil(used.height) + 2 * padY)
+        let margin = 16.0
+        let tipX = min(max(hoverPoint.x - tipSize.width + 64, margin), baseSize.width - tipSize.width - margin)
+        let tipY = max(margin + 30, hoverPoint.y - 44 - tipSize.height)
+        let tipRect = NSRect(origin: NSPoint(x: tipX, y: tipY), size: tipSize)
+
+        return .draw(baseSize) {
+            NSImage(cgImage: base, size: baseSize).draw(in: NSRect(origin: .zero, size: baseSize))
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.55 : 0.22)
+            shadow.shadowBlurRadius = 14
+            shadow.shadowOffset = NSSize(width: 0, height: -4)
+            shadow.set()
+            let card = NSBezierPath(roundedRect: tipRect, xRadius: 8, yRadius: 8)
+            (dark ? NSColor(srgbRed: 0.16, green: 0.16, blue: 0.17, alpha: 0.98) : NSColor(srgbRed: 0.98, green: 0.98, blue: 0.99, alpha: 0.98)).setFill()
+            card.fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            let border = NSBezierPath(roundedRect: tipRect.insetBy(dx: 0.25, dy: 0.25), xRadius: 7.75, yRadius: 7.75)
+            border.lineWidth = 0.5
+            (dark ? NSColor(white: 0.36, alpha: 1) : NSColor(white: 0.78, alpha: 1)).setStroke()
+            border.stroke()
+
+            let cg = NSGraphicsContext.current!.cgContext
+            cg.saveGState()
+            cg.translateBy(x: tipRect.minX + padX, y: tipRect.maxY - padY)
+            cg.scaleBy(x: 1, y: -1)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
+            let glyphs = layout.glyphRange(for: container)
+            layout.drawGlyphs(forGlyphRange: glyphs, at: .zero)
+            NSGraphicsContext.restoreGraphicsState()
+            cg.restoreGState()
+        }
     }
 
     /// The caret position after `text`, in window coordinates.
@@ -154,6 +242,7 @@ final class Stage {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
 
         let rootView = NoteSearchPopover(workspace: workspace, theme: theme, initialQuery: query)
+            .environment(\.controlActiveState, .key)
             .background(Color(nsColor: theme == .standard ? .windowBackgroundColor : theme.palette.windowBackground))
             .clipShape(.rect(cornerRadius: 10))
             .overlay {
@@ -214,6 +303,7 @@ final class Stage {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
 
         let rootView = UpdatePopoverView(updates: workspace.updates, theme: theme, dismiss: {})
+            .environment(\.controlActiveState, .key)
             .background(Color(nsColor: theme == .standard ? .windowBackgroundColor : theme.palette.windowBackground))
             .clipShape(.rect(cornerRadius: 10))
             .overlay {
@@ -278,7 +368,8 @@ final class Stage {
         dark: Bool = false,
         theme: ColorTheme = .standard,
         fontSize: Int = 15,
-        locale: Locale = Locale(identifier: "en_US")
+        locale: Locale = Locale(identifier: "en_US"),
+        transferAccount: TransferAccount? = nil
     ) -> Data {
         let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TALLY_MEDIA_WORK"]!).appending(path: UUID().uuidString)
         let workspace = TallyWorkspace(root: root, defaults: MemoryDefaults(), showsMenuBarItem: false)
@@ -291,7 +382,9 @@ final class Stage {
         NSApp.appearance = appearance
         let snapshot = NoteExportSnapshot(noteID: UUID(), title: title, text: text, locale: locale)
         do {
-            let document = try NoteImageExporter.prepare(snapshot: snapshot, selection: nil, services: services)
+            let document = try NoteImageExporter.prepare(
+                snapshot: snapshot, selection: nil, services: services, transferAccount: transferAccount
+            )
             let rendered = try NoteImageRenderer.render(
                 document,
                 font: workspace.preferences.font,
@@ -365,7 +458,7 @@ final class Stage {
         window.isReleasedWhenClosed = false
         window.colorSpace = .sRGB
         window.title = TallySettings.windowTitle
-        let host = NSHostingController(rootView: TallySettings(workspace: workspace, initialTab: tab))
+        let host = NSHostingController(rootView: TallySettings(workspace: workspace, initialTab: tab).environment(\.controlActiveState, .key))
         host.sceneBridgingOptions = [.toolbars, .title]
         window.contentViewController = host
         window.layoutIfNeeded()
@@ -440,9 +533,13 @@ private final class FrontWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
     override var canBecomeKey: Bool { true }
-    // AppKit asks these when it draws title bar buttons and toolbar items.
+    // AppKit asks these when it draws title bar buttons, switches, and toolbar items.
     @objc(_hasActiveAppearance) func hasActiveAppearance() -> Bool { true }
+    @objc(_hasActiveControls) func hasActiveControls() -> Bool { true }
+    @objc(_hasActiveAppearanceIgnoringKeyFocus) func hasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
     @objc(_hasKeyAppearance) func hasActiveKeyAppearance() -> Bool { true }
+    @objc(hasKeyAppearance) func publicHasKeyAppearance() -> Bool { true }
+    @objc(hasKeyAppearanceIncludingSheets:) func publicHasKeyAppearanceIncludingSheets(_ sheets: Bool) -> Bool { true }
     @objc(_hasMainAppearance) func hasActiveMainAppearance() -> Bool { true }
 }
 

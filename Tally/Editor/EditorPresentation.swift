@@ -5,8 +5,26 @@ struct EditorPresentation: Equatable, Sendable {
     struct Result: Equatable, Sendable {
         let lineOffset: Int
         let text: String
-        /// Where the stock prices on the line come from, shown on hover.
+        /// Where the stock and gold prices on the line come from, shown on hover.
         var detail: String? = nil
+        /// A settle-up line's transfers, which may go on separate rows; empty for every other result.
+        var transfers: [String] = []
+        /// The amount in words of a line that ends in `bằng chữ`; its words may go on separate rows too.
+        var isInWords = false
+        /// What the line adds to the sum of a selection: its number, percentage, quantity or money.
+        var value: Value? = nil
+        /// The line adds up other lines, so a selection's sum leaves it out.
+        var isAggregate = false
+        var isMarketDerived = false
+
+        var mayTakeRows: Bool { isInWords || !transfers.isEmpty }
+        /// What may go on separate rows; empty for a result that stays on one.
+        var rowParts: [String] { isInWords ? text.components(separatedBy: " ") : transfers }
+
+        func moved(to lineOffset: Int) -> Result {
+            Result(lineOffset: lineOffset, text: text, detail: detail, transfers: transfers, isInWords: isInWords, value: value,
+                   isAggregate: isAggregate, isMarketDerived: isMarketDerived)
+        }
     }
 
     struct Highlight: Equatable, Sendable {
@@ -60,7 +78,7 @@ struct EditorPresentation: Equatable, Sendable {
 
         func moved(_ result: Result) -> Result? {
             Self.adjustedLineOffset(result.lineOffset, replacing: oldRange, newLength: newLength, isLineStart: isLineStart)
-                .map { Result(lineOffset: $0, text: result.text, detail: result.detail) }
+                .map { result.moved(to: $0) }
         }
         func moved(_ range: NSRange) -> NSRange? {
             if NSMaxRange(range) <= oldRange.location { return range }
@@ -90,10 +108,10 @@ struct EditorPresentation: Equatable, Sendable {
     /// in one pass. A replaced reference keeps its color.
     func adjusted(for shift: TextShift) -> EditorPresentation {
         EditorPresentation(
-            results: results.map { Result(lineOffset: shift($0.lineOffset), text: $0.text, detail: $0.detail) },
+            results: results.map { $0.moved(to: shift($0.lineOffset)) },
             highlights: highlights.map { Highlight(range: shift($0.range), kind: $0.kind) },
             references: references.map { Reference(range: shift($0.range), help: $0.help) },
-            explanations: explanations.map { Result(lineOffset: shift($0.lineOffset), text: $0.text) }
+            explanations: explanations.map { $0.moved(to: shift($0.lineOffset)) }
         )
     }
 
@@ -125,14 +143,35 @@ struct EditorPresentation: Equatable, Sendable {
 
         for result in results {
             try Task.checkCancellation()
-            let stocks = result.stocks.map { $0.explanation(locale: locale) }
-            var text = ""
-            if case let .value(value) = result.kind {
-                text = formatter.format(value, locale: locale, isMarketDerived: result.isMarketDerived)
-            }
+            let stocks = result.stocks.map { $0.explanation(locale: locale) } + result.gold.map { $0.explanation(locale: locale) }
+            let parts = result.formattedParts(with: formatter, locale: locale)
+            let text = parts.joined(separator: result.partSeparator)
             if !text.isEmpty {
-                let detail = stocks.isEmpty ? nil : stocks.joined(separator: "\n\n")
-                formatted.append(Result(lineOffset: result.line.utf16Offset, text: text, detail: detail))
+                let settlement = result.settlement.map {
+                    [$0.explanation(formatter: formatter, locale: locale, isMarketDerived: result.isMarketDerived)]
+                } ?? []
+                var number: [String] = []
+                if let words = result.words {
+                    // In the Number Format the results column uses, which may differ from the interface's.
+                    number = [words.explanation(locale: formatter.numberLocale(for: locale))]
+                } else if let reason = result.wordsUnavailable {
+                    number = [reason]
+                }
+                let salary = result.salary.map { [$0.explanation(formatter: formatter, locale: locale)] } ?? []
+                let details = settlement + salary + number + stocks + (result.lunar.map { [$0.detail(with: formatter, locale: locale)] } ?? [])
+                let detail = details.isEmpty ? nil : details.joined(separator: "\n\n")
+                // A date has a result but no amount to add.
+                let value: Value? = switch result.kind {
+                case .value(.date): nil
+                case .value(let value): value
+                default: nil
+                }
+                formatted.append(Result(
+                    lineOffset: result.line.utf16Offset, text: text, detail: detail,
+                    transfers: result.settlement == nil ? [] : parts,
+                    isInWords: result.words != nil, value: value,
+                    isAggregate: result.isAggregate, isMarketDerived: result.isMarketDerived
+                ))
             }
 
             let reasons = (result.emptyReason.map { [$0] } ?? []) + stocks

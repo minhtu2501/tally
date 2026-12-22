@@ -139,6 +139,36 @@ final class LineReferenceTests: XCTestCase {
         assertEdit("1\u{2028}[]100\u{2028}line2", "\n", "1\u{2028}\n100\u{2028}line3")
     }
 
+    /// The line around any offset is the line `SourceLine.split` makes, for every line break it accepts.
+    func testLineRangeAgreesWithSplitLines() {
+        let pieces = ["", "1 + 1", "\n", "\r\n", "\r", "\n\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}", "nửa", "👩‍👩‍👧"]
+        var seed: UInt64 = 11
+        for _ in 0..<1_000 {
+            var text = ""
+            for _ in 0..<8 {
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                text += pieces[Int(seed >> 33) % pieces.count]
+            }
+            let string = text as NSString
+            let starts = SourceLine.split(text).map(\.utf16Offset)
+            for offset in 0...string.length {
+                let index = starts.lastIndex { $0 <= offset }!
+                let end = index + 1 < starts.count ? starts[index + 1] : string.length
+                XCTAssertEqual(LineReference.lineRange(at: offset, in: string), NSRange(location: starts[index], length: end - starts[index]),
+                               "\(text.debugDescription) at \(offset)")
+                XCTAssertEqual(LineReference.isLineStart(offset, in: string), starts.contains(offset), "\(text.debugDescription) at \(offset)")
+                let contents = LineReference.lineContents(at: offset, in: string)
+                XCTAssertEqual(string.substring(with: contents), SourceLine.split(text)[index].text, "\(text.debugDescription) at \(offset)")
+                for length in 0...(string.length - offset) {
+                    let covering = LineReference.lineRange(covering: NSRange(location: offset, length: length), in: string)
+                    let last = length > 0 ? starts.lastIndex { $0 <= offset + length - 1 }! : index
+                    let lastEnd = last + 1 < starts.count ? starts[last + 1] : string.length
+                    XCTAssertEqual(covering, NSRange(location: starts[index], length: lastEnd - starts[index]), "\(text.debugDescription) \(offset)+\(length)")
+                }
+            }
+        }
+    }
+
     func testNameAvoidsTheUsersVariables() {
         XCTAssertEqual(LineReference.name(forLine: 3, in: "1\n2\n3"), "line3")
         XCTAssertEqual(LineReference.name(forLine: 3, in: "line3 = 4\nline03 = 1\n3"), "line003")

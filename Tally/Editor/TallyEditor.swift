@@ -19,6 +19,7 @@ struct TallyEditor: NSViewRepresentable {
     private let resultsWidth: CGFloat?
     private let onResultsResize: ((CGFloat?, Bool) -> Void)?
     private let onSelectionChange: ((NSRange) -> Void)?
+    private let onSelectionTotalChange: ((SelectionTotal?) -> Void)?
 
     init(
         document: Binding<String>,
@@ -27,7 +28,8 @@ struct TallyEditor: NSViewRepresentable {
         theme: ColorTheme = .standard,
         resultsWidth: CGFloat? = nil,
         onResultsResize: ((_ width: CGFloat?, _ finished: Bool) -> Void)? = nil,
-        onSelectionChange: ((NSRange) -> Void)? = nil
+        onSelectionChange: ((NSRange) -> Void)? = nil,
+        onSelectionTotalChange: ((SelectionTotal?) -> Void)? = nil
     ) {
         _document = document
         self.services = services
@@ -36,6 +38,7 @@ struct TallyEditor: NSViewRepresentable {
         self.resultsWidth = resultsWidth
         self.onResultsResize = onResultsResize
         self.onSelectionChange = onSelectionChange
+        self.onSelectionTotalChange = onSelectionTotalChange
     }
 
     func makeCoordinator() -> Coordinator {
@@ -55,6 +58,7 @@ struct TallyEditor: NSViewRepresentable {
         view.setTheme(theme)
         view.onResultsResize = onResultsResize
         view.onSelectionChange = onSelectionChange
+        view.onSelectionTotalChange = onSelectionTotalChange
         view.setResultsWidth(resultsWidth)
         if !view.textView.string.utf16.elementsEqual(document.utf16) {
             view.replaceDocument(with: document)
@@ -63,6 +67,8 @@ struct TallyEditor: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: TallyEditorView, coordinator: Coordinator) {
+        // The selection goes with the editor, and so does its readout.
+        view.onSelectionTotalChange?(nil)
         view.textView.delegate = nil
         coordinator.stop()
     }
@@ -74,6 +80,9 @@ struct TallyEditor: NSViewRepresentable {
         private var services: Services?
         private var locale: Locale?
         private var scheduledDocument: String?
+        /// The view's text revision when `scheduledDocument` was scheduled. The same text at a later
+        /// revision is evaluated again, since the view only trusts results for its current revision.
+        private var scheduledTextRevision: Int?
         private var publishedDocument: String?
         private var publishedRevision: Int?
         private var revision = 0
@@ -126,6 +135,9 @@ struct TallyEditor: NSViewRepresentable {
 
         func update(using services: Services, locale: Locale) {
             guard let view else { return }
+            if self.services?.id != services.id || self.locale != locale || view.selectionTotaling == nil {
+                view.selectionTotaling = SelectionTotaling(context: services.context, formatter: services.formatter, locale: locale)
+            }
             if view.isHoldingEdit {
                 self.services = services
                 self.locale = locale
@@ -135,13 +147,15 @@ struct TallyEditor: NSViewRepresentable {
         }
 
         func evaluate(_ source: String, using services: Services, locale: Locale) {
-            if self.services?.id == services.id, self.locale == locale,
+            let textRevision = view?.textRevision
+            if self.services?.id == services.id, self.locale == locale, scheduledTextRevision == textRevision,
                scheduledDocument?.utf16.elementsEqual(source.utf16) == true {
                 return
             }
             self.services = services
             self.locale = locale
             scheduledDocument = source
+            scheduledTextRevision = textRevision
             evaluation?.cancel()
             revision += 1
             let currentRevision = revision
@@ -154,7 +168,7 @@ struct TallyEditor: NSViewRepresentable {
                     let results = try services.evaluator.evaluate(source, context: services.context)
                     let presentation = try EditorPresentation(results: results, formatter: services.formatter, locale: locale)
                     try Task.checkCancellation()
-                    await self?.publish(presentation, of: source, for: currentRevision)
+                    await self?.publish(presentation, of: source, textRevision: textRevision, for: currentRevision)
                 } catch {
                     // A cancelled or failed pass leaves the previous presentation in place.
                 }
@@ -174,11 +188,13 @@ struct TallyEditor: NSViewRepresentable {
             publishedRevision == revision && publishedDocument?.utf16.elementsEqual(source.utf16) == true
         }
 
-        private func publish(_ presentation: EditorPresentation, of source: String, for currentRevision: Int) {
+        private func publish(
+            _ presentation: EditorPresentation, of source: String, textRevision: Int?, for currentRevision: Int
+        ) {
             guard revision == currentRevision else { return }
             publishedDocument = source
             publishedRevision = currentRevision
-            view?.show(presentation)
+            view?.show(presentation, forTextRevision: textRevision)
         }
     }
 }

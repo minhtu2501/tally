@@ -22,9 +22,9 @@ public struct YahooFinance: StockQuoteSource {
         // Yahoo writes Vietnamese listings as `FPT.VN`, US ones bare, and share classes as `BRK-B`.
         let symbol = market == .vietnam ? "\(symbol).VN" : symbol
         let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(symbol)?range=1d&interval=1d")!
-        let (data, response) = try await transport(PriceRequest.make(url))
+        let (data, response) = try await PriceRequest.answer(to: PriceRequest.make(url), through: transport)
         if (response as? HTTPURLResponse)?.statusCode == 404 { return nil }
-        try HTTPFailure.check(response)
+        try HTTPFailure.check(response, now: now)
         return try Self.decode(data, symbol: symbol, now: now)
     }
 
