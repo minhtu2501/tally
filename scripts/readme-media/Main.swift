@@ -9,7 +9,7 @@ enum Main {
     static let scenes: [String: () -> Void] = [
         "hero": hero, "vietnamese": vietnamese, "selection-total": selectionTotal, "template": template,
         "salary-hover": salaryHover, "search": search, "settings": settings,
-        "copy-as-image": copyAsImage, "update-available": updateAvailable,
+        "copy-as-image": copyAsImage, "update-available": updateAvailable, "rates-status": ratesStatus,
         "themes": themes, "quick-notepad": quickNotepad, "trip": trip, "reference": reference, "prices": prices,
     ]
     static let output = URL(fileURLWithPath: CommandLine.arguments[2])
@@ -149,7 +149,7 @@ enum Main {
         let gapY = 20.0
         let pad = 24.0
         let makeUpToDate = Stage.makeStaticUpdateController(
-            currentVersion: "1.5.0", latestVersion: "1.5.0", checkDate: sampleDate
+            currentVersion: "1.5.1", latestVersion: "1.5.1", checkDate: sampleDate
         )
         for dark in [false, true] {
             let general = Stage.settingsImage(tab: .general, dark: dark)
@@ -244,7 +244,7 @@ enum Main {
             """
         let sampleDate = ISO8601DateFormatter().date(from: "2025-01-01T09:00:00Z")!
         let makeUpdate = Stage.makeStaticUpdateController(
-            currentVersion: "1.5.0", latestVersion: "1.6.0", checkDate: sampleDate
+            currentVersion: "1.5.1", latestVersion: "1.6.0", checkDate: sampleDate
         )
         for dark in [false, true] {
             let stage = Stage(
@@ -253,6 +253,24 @@ enum Main {
             )
             stage.checkForUpdates()
             write(shadowed(stage.imageWithUpdatePopover()), to: "update-available-\(dark ? "dark" : "light").png")
+        }
+    }
+
+    static func ratesStatus() {
+        let note = """
+            # Savings
+            500 USD to VND
+            0.5 BTC to VND
+            100 $FPT
+            2 chỉ vàng
+            total
+            """
+        for dark in [false, true] {
+            let stage = Stage(
+                title: "Savings", text: note, size: NSSize(width: 820, height: 560),
+                dark: dark, samplePrices: true
+            )
+            write(shadowed(stage.imageWithMarketStatusPopover()), to: "rates-status-\(dark ? "dark" : "light").png")
         }
     }
 

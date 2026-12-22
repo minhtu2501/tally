@@ -53,7 +53,18 @@ final class TallyQuickPanelController: NSObject {
 
     var isVisible: Bool { panel?.isVisible == true }
 
+    /// A click in `window` stays inside the quick notepad: the panel itself, or a popover it shows.
+    static func isPart(of panel: NSWindow, _ window: NSWindow?) -> Bool {
+        var window = window
+        while let current = window {
+            if current === panel { return true }
+            window = current.parent
+        }
+        return false
+    }
+
     func dismiss() {
+        if workspace?.marketStatusSurface == .quick { workspace?.marketStatusSurface = nil }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         if let outsideMonitor { NSEvent.removeMonitor(outsideMonitor) }
         localMonitor = nil
@@ -65,13 +76,19 @@ final class TallyQuickPanelController: NSObject {
     private func monitorDismissal(panel: NSPanel, statusWindow: NSWindow, anchor: NSRect) {
         let mouse: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [mouse, .keyDown]) { [weak self, weak panel, weak statusWindow] event in
+            guard let self, let panel else { return event }
             if event.type == .keyDown {
                 if event.window === panel, event.keyCode == 53 {
-                    self?.dismiss()
+                    // Escape closes the Rates and Prices popover first, and the panel only after it.
+                    if workspace?.marketStatusSurface == .quick {
+                        workspace?.marketStatusSurface = nil
+                    } else {
+                        dismiss()
+                    }
                     return nil
                 }
-            } else if event.window !== panel && event.window !== statusWindow {
-                self?.dismiss()
+            } else if !Self.isPart(of: panel, event.window) && event.window !== statusWindow {
+                dismiss()
             }
             return event
         }
@@ -210,30 +227,16 @@ struct QuickNotepadView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
-            VStack(alignment: .trailing, spacing: 3) {
-                HStack {
-                    if let error = workspace.library.saveError {
-                        Button("Retry Save", systemImage: "exclamationmark.triangle") { workspace.library.retrySaves() }
-                            .help(error)
-                    } else if let status = workspace.exportStatus {
-                        Label(status.message, systemImage: status.symbol)
-                            .lineLimit(1)
-                    } else if workspace.library.selected != nil {
-                        Label("Saved on this Mac", systemImage: "checkmark.circle")
-                    }
-                    // Drawn over the space between the two, so nothing in the footer moves when it comes and goes.
-                    Spacer()
-                        .overlay { SelectionTotalReadout(workspace: workspace, surface: .quick) }
-                    if let rates = workspace.rateSummary {
-                        Text(rates.datedTitle)
-                    }
+            TallyFooter(workspace: workspace, surface: .quick, spacing: 8) {
+                if let error = workspace.library.saveError {
+                    Button("Retry Save", systemImage: "exclamationmark.triangle") { workspace.library.retrySaves() }
+                        .help(error)
+                } else if let status = workspace.exportStatus {
+                    Label(status.message, systemImage: status.symbol)
+                } else if workspace.library.selected != nil {
+                    Label("Saved on this Mac", systemImage: "checkmark.circle")
                 }
-                if let coins = workspace.coinStatus { CoinStatusLine(status: coins) }
-                if let stocks = workspace.stockStatus { StockStatusLine(status: stocks) }
-                if let gold = workspace.goldStatus { GoldStatusLine(status: gold) }
             }
-            .font(.caption)
-            .foregroundStyle(.dimmed)
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .frame(minHeight: 34)

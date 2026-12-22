@@ -20,7 +20,7 @@ trap 'rm -rf -- "$work"' EXIT
 
 scenes=("$@")
 if [[ ${#scenes[@]} -eq 0 ]]; then
-    scenes=(hero vietnamese selection-total template salary-hover search settings copy-as-image update-available trip reference prices themes quick-notepad)
+    scenes=(hero vietnamese selection-total template salary-hover search settings copy-as-image update-available rates-status trip reference prices themes quick-notepad)
 fi
 
 sources() { find "$@" -name '*.swift' ! -name TallyApp.swift -print0; }

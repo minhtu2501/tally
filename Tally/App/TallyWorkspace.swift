@@ -21,6 +21,20 @@ final class TallyWorkspace {
         case stale(NoteSearchValidation)
     }
 
+    /// Where the market prices come from. Tests pass their own, and the time.
+    struct PriceSources {
+        /// Nil asks CoinGecko.
+        var coins: CoinPriceService.Transport?
+        var yahoo: any StockQuoteSource = YahooFinance()
+        var vndirect: any StockQuoteSource = VNDirect()
+        var gold: [any GoldPriceSource] = [PNJGold(), PNJGoldBoard()]
+        var now: @Sendable () -> Date = { .now }
+        /// Returns once it is `date` or later by `now`. This one also keeps counting while the Mac sleeps.
+        var sleep: @Sendable (_ date: Date) async throws -> Void = { try await Task.sleep(for: .seconds($0.timeIntervalSinceNow)) }
+        /// Whether a note is in sight, which is when prices are asked for. Nil looks at the app's windows.
+        var isNoteOnScreen: (() -> Bool)?
+    }
+
     let library: NoteLibrary
     let deletion: NoteDeletionFlow
     let rename: NoteRenameFlow
@@ -31,6 +45,8 @@ final class TallyWorkspace {
     private let coinPrices: CoinPriceService
     private let stockPrices: StockPriceService
     private let goldPrices: GoldPriceService
+    private let stockAnswers = StockAnswers()
+    private let prices: PriceSources
     private let showsMenuBarItem: Bool
     private let exportIO: NoteExportIO
 
@@ -38,15 +54,15 @@ final class TallyWorkspace {
     private(set) var rateSummary: RateSummary?
     private(set) var rateError: String?
     private(set) var isRefreshing = false
-    /// Nil while the open note uses no coin.
-    private(set) var coinStatus: CoinPriceStatus?
     private(set) var coinError: String?
-    /// Nil while the open note uses no ticker.
-    private(set) var stockStatus: StockPriceStatus?
-    private(set) var stockError: String?
-    /// Nil while the open note uses no gold.
-    private(set) var goldStatus: GoldPriceStatus?
+    private var stockErrors: [StockProvider: String] = [:]
     private(set) var goldError: String?
+    /// The rates and prices behind the results each note's editor shows on each surface.
+    private(set) var rateUsages: [Surface: [UUID: RateUsage]] = [:]
+    /// The time the statuses speak for. It moves on whenever one of them changes, also by growing old.
+    private var statusTime = Date.distantPast
+    /// Where the footer's Rates and Prices popover is open, if anywhere.
+    var marketStatusSurface: Surface?
     private(set) var shortcutError: String?
     private(set) var activeShortcut: GlobalShortcut?
     var isRestorePresented = false
@@ -60,13 +76,15 @@ final class TallyWorkspace {
 
     @ObservationIgnored private var editors: [Surface: [UUID: TallyEditorHost]] = [:]
     @ObservationIgnored private var lastSelectionSurface: Surface?
-    @ObservationIgnored private var snapshot: ExchangeRateSnapshot?
-    @ObservationIgnored private var coinPriceTable: [String: CoinPrice] = [:]
-    @ObservationIgnored private var stockSnapshot = StockSnapshot()
-    @ObservationIgnored private var goldSnapshot = GoldSnapshot()
+    private var snapshot: ExchangeRateSnapshot?
+    private var coinPriceTable: [String: CoinPrice] = [:]
+    private var stockSnapshot = StockSnapshot()
+    private var goldSnapshot = GoldSnapshot()
+    /// The coins, tickers and gold in the open note, as of the last scan, to ask for their prices.
     @ObservationIgnored private var used = MarketSymbols()
     @ObservationIgnored private var priceCheck: Task<Void, Never>?
     @ObservationIgnored private var coinExpiry: Task<Void, Never>?
+    @ObservationIgnored private var statusAging: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var rateChecks: Task<Void, Never>?
     @ObservationIgnored private var wakeObserver: (any NSObjectProtocol)?
@@ -90,6 +108,7 @@ final class TallyWorkspace {
         root: URL,
         defaults: UserDefaults,
         currencyRates: CurrencyRateService? = nil,
+        prices: PriceSources = PriceSources(),
         backupStore: NoteBackupStore = NoteBackupStore(),
         showsMenuBarItem: Bool = true,
         exportIO: NoteExportIO = .live,
@@ -114,9 +133,15 @@ final class TallyWorkspace {
             prepareForRelaunch: prepareForRelaunch
         )
         self.currencyRates = currencyRates ?? CurrencyRateService(cacheURL: root.appending(path: "exchange-rates.json"))
-        coinPrices = CoinPriceService(scheduleURL: root.appending(path: "coin-requests.json"))
-        stockPrices = StockPriceService(cacheURL: root.appending(path: "stock-prices.json"))
-        goldPrices = GoldPriceService(cacheURL: root.appending(path: "gold-prices.json"))
+        self.prices = prices
+        coinPrices = CoinPriceService(
+            scheduleURL: root.appending(path: "coin-requests.json"), now: prices.now, transport: prices.coins
+        )
+        stockPrices = StockPriceService(
+            cacheURL: root.appending(path: "stock-prices.json"), now: prices.now,
+            yahoo: stockAnswers.watching(prices.yahoo, as: .yahoo), vndirect: stockAnswers.watching(prices.vndirect, as: .vndirect)
+        )
+        goldPrices = GoldPriceService(cacheURL: root.appending(path: "gold-prices.json"), now: prices.now, sources: prices.gold)
         // Apply the stored appearance before the first window appears so a launch never shows the wrong one.
         // Up to macOS 26 SwiftUI creates the workspace before NSApp exists, so wait for launching to begin.
         // macOS 27 creates it once the app is already running, after willFinishLaunching, so apply it now.
@@ -171,6 +196,47 @@ final class TallyWorkspace {
         checkMarketPrices()
     }
 
+    /// What the footer's button and popover say on `surface`: how current the currency rates are, and each kind
+    /// of price that the open note's results there use or wait for. The rows, the credit and the warnings all
+    /// come from those results, so they change together.
+    func marketStatus(on surface: Surface) -> MarketStatusSummary {
+        let usage = rateUsage(on: surface)
+        let statuses = priceStatuses(of: usage.symbols, at: statusTime)
+        return MarketStatusSummary(
+            rates: rateSummary, isRefreshingRates: isRefreshing, rateError: rateError, usage: usage,
+            coins: statuses.coins, coinError: coinError,
+            stocks: statuses.stocks, stockError: stockError(for: usage.symbols.tickers),
+            gold: statuses.gold, goldError: goldError
+        )
+    }
+
+    /// Nil for each kind of price that `symbols` has none of.
+    private func priceStatuses(
+        of symbols: MarketSymbols, at time: Date
+    ) -> (coins: CoinPriceStatus?, stocks: StockPriceStatus?, gold: GoldPriceStatus?) {
+        (symbols.coins.isEmpty ? nil : snapshot?.with(coinPrices: coinPriceTable).coinStatus(for: symbols.coins, now: time),
+         symbols.tickers.isEmpty ? nil : stockSnapshot.status(for: symbols.tickers, now: time),
+         symbols.gold.isEmpty ? nil : goldSnapshot.status(for: symbols.gold, now: time))
+    }
+
+    /// The failures of the providers that have `tickers`, as the engine words them.
+    private func stockError(for tickers: Set<StockTicker>) -> String? {
+        let providers = Set(tickers.map(\.provider))
+        let errors = StockProvider.allCases.filter(providers.contains)
+            .compactMap { provider in stockErrors[provider].map { "\(provider.name): \($0)" } }
+        return errors.isEmpty ? nil : errors.joined(separator: " ")
+    }
+
+    /// The rates behind the open note's results on `surface`; nothing until its editor shows some.
+    func rateUsage(on surface: Surface) -> RateUsage {
+        library.selectedID.flatMap { rateUsages[surface]?[$0] } ?? RateUsage()
+    }
+
+    /// Opens or closes the Rates and Prices popover on `surface`, closing it anywhere else.
+    func toggleMarketStatus(on surface: Surface) {
+        marketStatusSurface = marketStatusSurface == surface ? nil : surface
+    }
+
     /// Looks for coins, tickers and gold in the open note once typing pauses, so a half-typed ticker is not
     /// looked up, then asks for fresh prices if it has any. The price services decide whether a
     /// request is due, so this is safe to call on every edit.
@@ -185,23 +251,22 @@ final class TallyWorkspace {
             let symbols = await Task.detached(priority: .utility) { parser.marketSymbols(in: text) }.value
             guard !Task.isCancelled else { return }
             used = symbols
-            updateCoinStatus()
-            updateStockStatus()
-            updateGoldStatus()
+            // The alarm for the next status to grow old can't know that the Mac's clock was changed since.
+            updateStatuses()
             refreshCoinPrices()
             refreshStockPrices()
             refreshGoldPrices()
         }
     }
 
-    /// Runs apart from `priceCheck`, so typing never cancels a request that is already on its way.
+    /// Runs apart from `priceCheck`, so typing never cancels a request that is already on its way. A failure
+    /// stays until a request succeeds; most calls send none, and say nothing about it.
     private func refreshCoinPrices() {
         let coins = used.coins
         let isActive = isNoteOnScreen
         Task { [weak self, coinPrices] in
             do {
-                try await coinPrices.refresh(for: coins, isActive: isActive)
-                self?.coinError = nil
+                if try await coinPrices.refresh(for: coins, isActive: isActive) { self?.coinError = nil }
             } catch {
                 self?.coinError = error.localizedDescription
             }
@@ -215,10 +280,10 @@ final class TallyWorkspace {
         use(await coinPrices.prices())
         let expiry = await coinPrices.nextExpiry()
         coinExpiry?.cancel()
+        let soonest = prices.now().addingTimeInterval(1)
         coinExpiry = expiry.map { expiry in
-            Task { [weak self] in
-                // This clock keeps running while the Mac sleeps.
-                try? await Task.sleep(for: .seconds(max(1, expiry.timeIntervalSinceNow)))
+            Task { [weak self, prices] in
+                try? await prices.sleep(max(soonest, expiry))
                 if !Task.isCancelled { await self?.showCoinPrices() }
             }
         }
@@ -227,13 +292,10 @@ final class TallyWorkspace {
     private func refreshStockPrices() {
         let tickers = used.tickers
         let isActive = isNoteOnScreen
-        Task { [weak self, stockPrices] in
-            do {
-                try await stockPrices.refresh(for: tickers, isActive: isActive)
-                self?.stockError = nil
-            } catch {
-                self?.stockError = error.localizedDescription
-            }
+        Task { [weak self, stockPrices, stockAnswers] in
+            // Each provider's own last answer says more than the one error for both.
+            try? await stockPrices.refresh(for: tickers, isActive: isActive)
+            self?.stockErrors = await stockAnswers.errors
             self?.use(await stockPrices.snapshot())
         }
     }
@@ -244,8 +306,7 @@ final class TallyWorkspace {
         let rates = snapshot
         Task { [weak self, goldPrices] in
             do {
-                try await goldPrices.refresh(for: types, isActive: isActive, rates: rates)
-                self?.goldError = nil
+                if try await goldPrices.refreshAndReport(for: types, isActive: isActive, rates: rates) { self?.goldError = nil }
             } catch {
                 self?.goldError = error.localizedDescription
             }
@@ -255,43 +316,55 @@ final class TallyWorkspace {
 
     /// The quick notepad takes typing without activating the app, so it counts as active by itself.
     private var isNoteOnScreen: Bool {
-        quickPanel.isVisible || (NSApp.isActive && window?.isVisible == true)
+        prices.isNoteOnScreen?() ?? (quickPanel.isVisible || (NSApp.isActive && window?.isVisible == true))
     }
 
     private func use(_ prices: [String: CoinPrice]) {
         guard prices != coinPriceTable else { return }
         coinPriceTable = prices
         updateResultFormat()
-        updateCoinStatus()
+        updateStatuses()
     }
 
     private func use(_ stocks: StockSnapshot) {
         guard stocks != stockSnapshot else { return }
         stockSnapshot = stocks
         updateResultFormat()
-        updateStockStatus()
+        updateStatuses()
     }
 
     private func use(_ gold: GoldSnapshot) {
         guard gold != goldSnapshot else { return }
         goldSnapshot = gold
         updateResultFormat()
-        updateGoldStatus()
+        updateStatuses()
     }
 
-    private func updateGoldStatus() {
-        let status = used.gold.isEmpty ? nil : goldSnapshot.status(for: used.gold)
-        if status != goldStatus { goldStatus = status }
-    }
+    /// Judges the rates and prices as of now, and comes back when the next of those behind a result goes out of
+    /// date, so the footer says so on time even while nobody touches the note. Notes that are open but hidden
+    /// count too, since switching to one shows its status at once.
+    private func updateStatuses() {
+        let now = prices.now()
+        statusTime = now
+        let rates = snapshot.map { RateSummary(snapshot: $0, now: now) }
+        if rates != rateSummary { rateSummary = rates }
 
-    private func updateStockStatus() {
-        let status = used.tickers.isEmpty ? nil : stockSnapshot.status(for: used.tickers)
-        if status != stockStatus { stockStatus = status }
-    }
-
-    private func updateCoinStatus() {
-        let status = used.coins.isEmpty ? nil : snapshot?.with(coinPrices: coinPriceTable).coinStatus(for: used.coins)
-        if status != coinStatus { coinStatus = status }
+        var fetched: [Date?] = [], listed: [Date?] = []
+        for symbols in rateUsages.values.flatMap({ $0.values.map(\.symbols) }) {
+            let statuses = priceStatuses(of: symbols, at: now)
+            fetched += [statuses.coins?.updated, statuses.stocks?.updated, statuses.gold?.updated]
+            listed += symbols.gold.compactMap { goldSnapshot.quote(for: $0) }.flatMap { [$0.boardTime, $0.asOf] }
+        }
+        let next = MarketStatusAging.nextChange(
+            after: now, rates: rates, fetched: fetched.compactMap { $0 }, listed: listed.compactMap { $0 }
+        )
+        statusAging?.cancel()
+        statusAging = next.map { next in
+            Task { [weak self, prices] in
+                try? await prices.sleep(next)
+                if !Task.isCancelled { self?.updateStatuses() }
+            }
+        }
     }
 
     /// Tally can stay in the menu bar for days without being activated, so the rates are also checked
@@ -320,7 +393,7 @@ final class TallyWorkspace {
     /// Refreshes the rates if the table may be out of date; the service decides.
     func checkRates() async {
         // The table can turn stale just by being left alone.
-        if let snapshot { rateSummary = RateSummary(snapshot: snapshot) }
+        updateStatuses()
         guard await currencyRates.needsRefresh() else { return }
         refreshRates()
         await refreshTask?.value
@@ -329,7 +402,6 @@ final class TallyWorkspace {
     func refreshRates() {
         guard refreshTask == nil else { return }
         isRefreshing = true
-        rateError = nil
         refreshTask = Task { [weak self, currencyRates, stockPrices, goldPrices] in
             // Restore cached or bundled quotes before starting any network request.
             if self?.snapshot == nil {
@@ -341,6 +413,7 @@ final class TallyWorkspace {
             do {
                 try await currencyRates.refresh()
                 let refreshed = await currencyRates.snapshot()
+                self?.rateError = nil
                 self?.use(refreshed)
             } catch {
                 self?.rateError = error.localizedDescription
@@ -361,9 +434,8 @@ final class TallyWorkspace {
 
     private func use(_ snapshot: ExchangeRateSnapshot) {
         self.snapshot = snapshot
-        rateSummary = RateSummary(snapshot: snapshot)
         updateResultFormat()
-        updateCoinStatus()
+        updateStatuses()
     }
 
     func trackWindow(_ window: NSWindow) {
@@ -379,13 +451,21 @@ final class TallyWorkspace {
             self.window = nil
             cancelPendingSearch()
             isSearchPresented = false
+            hidWindow()
         }
+    }
+
+    /// The Rates and Prices popover goes away with the full window, so the window doesn't come back with it.
+    func hidWindow(_ window: NSWindow? = nil) {
+        guard window == nil || window === self.window else { return }
+        if marketStatusSurface == .workspace { marketStatusSurface = nil }
     }
 
     func toggleWindow() {
         if let window, window.isVisible && !window.isMiniaturized {
             cancelPendingSearch()
             isSearchPresented = false
+            hidWindow()
             window.orderOut(nil)
         } else {
             showWindow()
@@ -611,6 +691,11 @@ final class TallyWorkspace {
             onSelectionTotalChange: { [weak self] total in
                 guard let self, self.selectionTotals[surface]?[note.id] != total else { return }
                 self.selectionTotals[surface, default: [:]][note.id] = total
+            },
+            onRateUsageChange: { [weak self] usage in
+                guard let self, self.rateUsages[surface]?[note.id] != usage else { return }
+                self.rateUsages[surface, default: [:]][note.id] = usage
+                self.updateStatuses()
             }
         )
     }
@@ -1067,8 +1152,8 @@ final class TallyWorkspace {
             .announcement: status.message,
             .priority: NSAccessibilityPriorityLevel.high.rawValue,
         ])
-        exportStatusDismissal = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.5))
+        exportStatusDismissal = Task { [weak self, lifetime = exportIO.statusLifetime] in
+            try? await Task.sleep(for: lifetime)
             guard !Task.isCancelled else { return }
             self?.exportStatus = nil
         }

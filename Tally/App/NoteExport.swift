@@ -368,6 +368,8 @@ struct NoteExportIO {
     var locale: @MainActor () -> Locale
     var appearance: @MainActor () -> NSAppearance?
     var imageConfiguration: NoteImageRenderer.Configuration
+    /// How long the footer says what was copied or exported.
+    var statusLifetime: Duration = .seconds(2.5)
 
     init(
         pasteboard: @escaping @MainActor () -> NSPasteboard,

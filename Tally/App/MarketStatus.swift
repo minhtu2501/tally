@@ -1,34 +1,6 @@
 import SwiftUI
 import TallyEngine
 
-/// One line about the coin prices in the open note, with the credit CoinGecko asks for beside its data.
-struct CoinStatusLine: View {
-    let status: CoinPriceStatus
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Label(status.title, systemImage: status.isStale || !status.missing.isEmpty ? "clock.badge.exclamationmark" : "bitcoinsign.circle")
-            if status.usesCoinGecko {
-                CoinGeckoCredit()
-            }
-        }
-        .lineLimit(1)
-        .help(status.detail)
-    }
-}
-
-/// One line about the stock prices in the open note.
-struct StockStatusLine: View {
-    let status: StockPriceStatus
-
-    var body: some View {
-        Label("\(status.title) · \(status.credit)",
-              systemImage: status.isStale || !status.missing.isEmpty ? "clock.badge.exclamationmark" : "chart.line.uptrend.xyaxis")
-            .lineLimit(1)
-            .help(status.detail)
-    }
-}
-
 extension StockPriceStatus {
     var credit: String { "\(sources.map(\.name).joined(separator: " and ")), may be delayed" }
 
@@ -39,18 +11,6 @@ extension StockPriceStatus {
 
     var detail: String {
         missing.isEmpty ? "Stock price status" : "No price for \(missing.joined(separator: ", "))"
-    }
-}
-
-/// One line about the gold prices in the open note.
-struct GoldStatusLine: View {
-    let status: GoldPriceStatus
-
-    var body: some View {
-        Label("\(status.title) · \(status.credit)",
-              systemImage: status.isWorrying ? "clock.badge.exclamationmark" : "scalemass")
-            .lineLimit(1)
-            .help(status.detail)
     }
 }
 
@@ -73,8 +33,29 @@ extension GoldPriceStatus {
     var isWorrying: Bool { isStale || !missing.isEmpty || oldListing?.timeKind == .board }
 }
 
-private extension GoldPriceStatus.OldListing {
+extension GoldPriceStatus.OldListing {
     var age: String { days == 1 ? "1 day" : "\(days) days" }
+}
+
+/// When the statuses next change just by growing older. The engine decides what is out of date; this only
+/// says when to ask it again, from limits it doesn't publish. `MarketStatusAgingTests` compares them.
+enum MarketStatusAging {
+    static let staleAfter: TimeInterval = 60 * 60
+    static let day: TimeInterval = 24 * 60 * 60
+    /// The engine calls a price stale once it is older than the limit, not when it is exactly that old.
+    private static let margin: TimeInterval = 1
+
+    /// `fetched` are the times the statuses judge staleness by. `listed` are the times whose age in days a
+    /// status shows.
+    static func nextChange(after now: Date, rates: RateSummary?, fetched: [Date], listed: [Date]) -> Date? {
+        var limits = fetched.map { $0.addingTimeInterval(staleAfter) }
+        if let staleAt = rates?.staleAt { limits.append(staleAt) }
+        limits += listed.map { date in
+            let days = max(1, ((now.timeIntervalSince(date) - margin) / day).rounded(.down) + 1)
+            return date.addingTimeInterval(days * day)
+        }
+        return limits.map { $0.addingTimeInterval(margin) }.filter { $0 > now }.min()
+    }
 }
 
 /// CoinGecko's API terms (4.3, https://www.coingecko.com/en/api_terms) ask for this wording, prominent,

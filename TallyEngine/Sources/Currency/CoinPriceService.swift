@@ -111,9 +111,11 @@ public actor CoinPriceService {
     }
 
     /// Sends at most one request, and only when a note uses a coin, the app is active, and the last
-    /// attempt is old enough. A failure keeps the known prices and lengthens the wait.
-    public func refresh(for usedCoins: Set<String>, isActive: Bool) async throws {
-        guard isActive, !usedCoins.isEmpty, schedule.allowsAttempt(at: now()) else { return }
+    /// attempt is old enough. A failure keeps the known prices and lengthens the wait. Returns whether a
+    /// request brought prices, also when they are the ones already known; false when none was sent.
+    @discardableResult
+    public func refresh(for usedCoins: Set<String>, isActive: Bool) async throws -> Bool {
+        guard isActive, !usedCoins.isEmpty, schedule.allowsAttempt(at: now()) else { return false }
         schedule.begin(at: now())
         Self.save(schedule, to: scheduleURL)
         do {
@@ -125,6 +127,7 @@ public actor CoinPriceService {
             known.merge(incoming) { known, new in new.price.asOf >= known.price.asOf ? new : known }
             schedule.succeed()
             Self.save(schedule, to: scheduleURL)
+            return true
         } catch {
             schedule.fail(at: now(), retryAfter: (error as? HTTPFailure)?.retryAfter)
             Self.save(schedule, to: scheduleURL)

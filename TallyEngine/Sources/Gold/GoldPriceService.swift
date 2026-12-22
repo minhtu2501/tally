@@ -17,7 +17,7 @@ public actor GoldPriceService {
     /// World gold in dong per lượng, to compare prices with.
     private var worldPrice: Decimal?
     private var queue: Set<GoldType> = []
-    private var running: Task<Void, any Error>?
+    private var running: Task<Bool, any Error>?
 
     public init(
         cacheURL: URL, now: @escaping @Sendable () -> Date = { .now },
@@ -42,7 +42,13 @@ public actor GoldPriceService {
     /// asks. `rates` has world gold, which a price is compared with. Throws when it asked and got no price for
     /// any of `types` that needed one.
     public func refresh(for types: Set<GoldType>, isActive: Bool, rates: ExchangeRateSnapshot? = nil) async throws {
-        guard isActive, !types.isEmpty else { return }
+        _ = try await refreshAndReport(for: types, isActive: isActive, rates: rates)
+    }
+
+    /// Does what `refresh` does, and returns whether a request brought prices, also when they are the ones
+    /// already known; false when none was sent.
+    public func refreshAndReport(for types: Set<GoldType>, isActive: Bool, rates: ExchangeRateSnapshot? = nil) async throws -> Bool {
+        guard isActive, !types.isEmpty else { return false }
         worldPrice = GoldQuote.worldPrice(in: rates, at: now())
         // Overlapping calls share one round. On its own, the second would find the first board busy and ask
         // the fallback for nothing.
@@ -50,21 +56,23 @@ public actor GoldPriceService {
         if let running { return try await running.value }
         let round = Task { try await drainQueue() }
         running = round
-        try await round.value
+        return try await round.value
     }
 
-    private func drainQueue() async throws {
+    private func drainQueue() async throws -> Bool {
         defer { running = nil }
+        var gotPrices = false
         var failure: (any Error)?
         while !queue.isEmpty {
             let types = queue
             queue = []
-            do { try await refresh(types) } catch { failure = failure ?? error }
+            do { if try await refresh(types) { gotPrices = true } } catch { failure = failure ?? error }
         }
         if let failure { throw failure }
+        return gotPrices
     }
 
-    private func refresh(_ types: Set<GoldType>) async throws {
+    private func refresh(_ types: Set<GoldType>) async throws -> Bool {
         let due = types.filter { !isFresh($0) }
         var missing = due
         var wasAsked = false
@@ -79,6 +87,7 @@ public actor GoldPriceService {
             }
         }
         if wasAsked, missing == due { throw failure ?? NoUsableGoldPrice() }
+        return wasAsked
     }
 
     private func isFresh(_ type: GoldType) -> Bool {

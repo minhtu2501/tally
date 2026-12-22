@@ -6,7 +6,6 @@ struct TallyWindow: View {
 
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @State private var showRates = false
     @State private var visited: Set<UUID> = []
 
     private var library: NoteLibrary { workspace.library }
@@ -56,6 +55,12 @@ struct TallyWindow: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
             if let window = notification.object as? NSWindow { workspace.closedWindow(window) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willMiniaturizeNotification)) { notification in
+            if let window = notification.object as? NSWindow { workspace.hidWindow(window) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willHideNotification)) { _ in
+            workspace.hidWindow()
+        }
         .onChange(of: library.selectedID, initial: true) {
             if let id = library.selectedID { visited.insert(id) }
             workspace.checkMarketPrices()
@@ -97,7 +102,7 @@ struct TallyWindow: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             storageStatus
-            footer
+            TallyWindowFooter(workspace: workspace)
         }
         .background(Color(nsColor: theme.palette.windowBackground))
     }
@@ -166,113 +171,6 @@ struct TallyWindow: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 8)
         }
-    }
-
-    private var footer: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            savedAndRates
-            if let coins = workspace.coinStatus { CoinStatusLine(status: coins) }
-            if let stocks = workspace.stockStatus { StockStatusLine(status: stocks) }
-            if let gold = workspace.goldStatus { GoldStatusLine(status: gold) }
-        }
-        .font(.caption)
-        .foregroundStyle(.dimmed)
-        .padding(.horizontal, 22)
-        .padding(.bottom, 10)
-    }
-
-    private var savedAndRates: some View {
-        HStack(spacing: 6) {
-            if let status = workspace.exportStatus {
-                Label(status.message, systemImage: status.symbol)
-                    .lineLimit(1)
-            } else if library.selected != nil, !library.hasUnsavedNotes {
-                Label("Saved on this Mac", systemImage: "checkmark.circle")
-            }
-            // Drawn over the space between the two, so nothing in the footer moves when it comes and goes.
-            Spacer()
-                .overlay { SelectionTotalReadout(workspace: workspace, surface: .workspace) }
-            Button {
-                showRates.toggle()
-            } label: {
-                Label(workspace.rateSummary?.datedTitle ?? "Loading currency rates", systemImage: rateSymbol)
-            }
-            .buttonStyle(.plain)
-            .help("Currency rate status")
-            .popover(isPresented: $showRates, arrowEdge: .bottom) {
-                rateDetails
-            }
-        }
-    }
-
-    private var rateSymbol: String {
-        if workspace.isRefreshing { return "arrow.clockwise" }
-        switch workspace.rateSummary?.kind {
-        case .stale, .fallback, .unavailable: return "clock.badge.exclamationmark"
-        default: return "arrow.left.arrow.right"
-        }
-    }
-
-    private var rateDetails: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(workspace.rateSummary?.datedTitle ?? "Currency Rates")
-                .font(.headline)
-            if workspace.isRefreshing {
-                Text("Checking for updated rates…").foregroundStyle(.dimmed)
-            } else if let error = workspace.rateError {
-                Text("Refresh failed. \(error)").foregroundStyle(.dimmed)
-            }
-            Text("Pairs missing from the downloaded table may use bundled fallback rates.")
-                .foregroundStyle(.dimmed)
-                .fixedSize(horizontal: false, vertical: true)
-            Divider()
-            if let coins = workspace.coinStatus {
-                Text(coins.title).font(.headline)
-                if let error = workspace.coinError {
-                    Text("Coin refresh failed. \(error)").foregroundStyle(.dimmed)
-                }
-                if !coins.missing.isEmpty { Text(coins.detail).foregroundStyle(.dimmed) }
-            } else {
-                Text("Coin prices load when the open note uses a coin, such as 0.5 BTC.")
-                    .foregroundStyle(.dimmed)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            CoinGeckoCredit()
-            Divider()
-            if let stocks = workspace.stockStatus {
-                Text(stocks.title).font(.headline)
-                Text("From \(stocks.credit)").foregroundStyle(.dimmed)
-                if let error = workspace.stockError {
-                    Text("Stock refresh failed. \(error)").foregroundStyle(.dimmed)
-                }
-                if !stocks.missing.isEmpty { Text(stocks.detail).foregroundStyle(.dimmed) }
-            }
-            Text("Stocks on HNX and UPCoM come from VNDirect, and others from Yahoo Finance. Both are unofficial and may be delayed. Each ticker typed with $ in the open note is sent to the one that has it.")
-                .foregroundStyle(.dimmed)
-                .fixedSize(horizontal: false, vertical: true)
-            if let gold = workspace.goldStatus {
-                Divider()
-                Text(gold.title).font(.headline)
-                Text("From \(gold.credit)").foregroundStyle(.dimmed)
-                if let error = workspace.goldError {
-                    Text("Gold refresh failed. \(error)").foregroundStyle(.dimmed)
-                }
-                if !gold.missing.isEmpty { Text(gold.detail).foregroundStyle(.dimmed) }
-                Text("Gold prices are PNJ's listed prices for SJC bars and 999.9 rings, from its public price board. It is unofficial and may be delayed.")
-                    .foregroundStyle(.dimmed)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Link("Data sources and privacy", destination: URL(string: "https://github.com/minhtu2501/tally#data-sources-and-privacy")!)
-            Button("Refresh Rates") {
-                workspace.refreshRates()
-                workspace.checkMarketPrices()
-            }
-                .disabled(workspace.isRefreshing)
-        }
-        .padding(16)
-        .frame(width: 300, alignment: .leading)
-        .themed(theme)
-        .themedBackground(theme)
     }
 }
 

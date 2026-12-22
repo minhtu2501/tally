@@ -35,12 +35,16 @@ public struct LineResult: Equatable, Sendable {
     public let isSettleUp: Bool
     /// For a line that is a salary phrase such as `lương gross 30tr`: how its value was worked out.
     public let salary: SalaryBreakdown?
+    /// The exchange rates looked up for this line, in order, with or without a result. A line that only
+    /// calculates with another line's value lists none.
+    public let rates: [RateLookup]
 
     public init(line: SourceLine, kind: Kind, tokens: [Token] = [], emptyReason: String? = nil,
                 references: [LineReference] = [], isMarketDerived: Bool = false,
                 stocks: [StockLookup] = [], gold: [GoldLookup] = [], settlement: Settlement? = nil,
                 lunar: LunarResult? = nil, words: AmountInWords? = nil, wordsUnavailable: String? = nil,
-                isAggregate: Bool = false, isSettleUp: Bool = false, salary: SalaryBreakdown? = nil) {
+                isAggregate: Bool = false, isSettleUp: Bool = false, salary: SalaryBreakdown? = nil,
+                rates: [RateLookup] = []) {
         self.line = line
         self.kind = kind
         self.tokens = tokens
@@ -56,6 +60,7 @@ public struct LineResult: Equatable, Sendable {
         self.isAggregate = isAggregate
         self.isSettleUp = isSettleUp
         self.salary = salary
+        self.rates = rates
     }
 }
 
@@ -84,6 +89,20 @@ public struct ExchangeRate: Equatable, Sendable {
         self.multiplier = multiplier
         self.asOf = asOf
         self.source = source
+    }
+}
+
+/// A rate that a line's calculation asked for, and the answer.
+public struct RateLookup: Equatable, Sendable {
+    public let source: String
+    public let destination: String
+    /// Nil when there is no rate for the pair, so its line has no result.
+    public let rate: ExchangeRate?
+
+    public init(source: String, destination: String, rate: ExchangeRate?) {
+        self.source = source
+        self.destination = destination
+        self.rate = rate
     }
 }
 

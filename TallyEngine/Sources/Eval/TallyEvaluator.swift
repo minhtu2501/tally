@@ -53,7 +53,8 @@ public struct TallyEvaluator: Evaluator {
                 settlement: pass.settlement, lunar: pass.lunar,
                 words: pass.words, wordsUnavailable: pass.wordsUnavailable,
                 isAggregate: parsed.isAggregate, isSettleUp: parsed.isSettleUp,
-                salary: succeeded ? pass.salary : nil
+                salary: succeeded ? pass.salary : nil,
+                rates: pass.rates.take()
             ))
             if case .value(let value) = kind { pass.lineValues.append(value) } else { pass.lineValues.append(nil) }
         }
@@ -128,6 +129,19 @@ private struct SalaryMistake: Error {
     let diagnostic: Diagnostic
 }
 
+/// The exchange rates looked up since they were last taken. A class, so that evaluating an expression can
+/// add to it without being able to change anything else about the pass.
+private final class RateLog {
+    private var lookups: [RateLookup] = []
+
+    func add(_ lookup: RateLookup) { lookups.append(lookup) }
+
+    func take() -> [RateLookup] {
+        defer { lookups = [] }
+        return lookups
+    }
+}
+
 private struct EvaluationPass {
     private enum ArithmeticError: Error {
         case divisionByZero
@@ -167,6 +181,8 @@ private struct EvaluationPass {
     var salary: SalaryBreakdown?
     /// Whether the line evaluated last failed on a salary phrase.
     var salaryFailed = false
+    /// The exchange rates looked up for the line evaluated last.
+    let rates = RateLog()
 
     init(context: EvaluationContext, now: Date, assignedNames: Set<String>) {
         self.context = context
@@ -680,8 +696,10 @@ private struct EvaluationPass {
              (.money(let amount, let source), .symbol(let code)):
             let destination = try currencyCode(code)
             if source == destination { return value }
-            guard let rate = context.exchangeRates.rate(from: source, to: destination),
-                  !rate.multiplier.isNaN, rate.multiplier > 0 else {
+            var rate = context.exchangeRates.rate(from: source, to: destination)
+            if let multiplier = rate?.multiplier, multiplier.isNaN || multiplier <= 0 { rate = nil }
+            rates.add(RateLookup(source: source, destination: destination, rate: rate))
+            guard let rate else {
                 for coin in [source, destination].compactMap(CoinCatalog.coin(for:))
                 where context.exchangeRates.rate(from: coin.symbol, to: "USD") == nil {
                     throw EmptyResult(reason: coin.missingPriceReason)

@@ -20,12 +20,15 @@ final class Stage {
     ) {
         self.kind = kind
         let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TALLY_MEDIA_WORK"]!).appending(path: UUID().uuidString)
-        // With the network blocked, currencies use the rates bundled with the app, or the sample prices.
+        // With the network blocked, offline transports supply today's rates and (when enabled) fixed sample prices.
         if samplePrices {
             do { try SamplePrices.save(in: root) } catch { fatalError("\(error)") }
         }
         workspace = TallyWorkspace(
-            root: root, defaults: MemoryDefaults(), showsMenuBarItem: false,
+            root: root, defaults: MemoryDefaults(),
+            currencyRates: SamplePrices.rateService(in: root, samplePrices: samplePrices),
+            prices: SamplePrices.priceSources(samplePrices: samplePrices),
+            showsMenuBarItem: false,
             makeUpdateController: makeUpdateController
         )
         workspace.preferences.colorTheme = theme
@@ -341,6 +344,67 @@ final class Stage {
         let margin = 16.0
         let popX = min(max(anchorRect.midX - popSize.width / 2, margin), baseSize.width - popSize.width - margin)
         let popY = max(margin, anchorRect.minY - popSize.height - 8)
+
+        return .draw(baseSize) {
+            NSImage(cgImage: base, size: baseSize).draw(in: NSRect(origin: .zero, size: baseSize))
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.5 : 0.24)
+            shadow.shadowBlurRadius = 16
+            shadow.shadowOffset = NSSize(width: 0, height: -5)
+            shadow.set()
+            NSImage(cgImage: popImage, size: popSize).draw(in: NSRect(origin: NSPoint(x: popX, y: popY), size: popSize))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+    }
+
+    /// Renders the window with the real Rates and Prices popover anchored above the footer clock button.
+    func imageWithMarketStatusPopover() -> CGImage {
+        wait(0.2)
+        let base = image()
+        let baseSize = NSSize(width: base.width / 2, height: base.height / 2)
+        let theme = workspace.preferences.colorTheme
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+
+        let rootView = MarketStatusDetails(workspace: workspace, surface: .workspace)
+            .environment(\.controlActiveState, .key)
+            .background(Color(nsColor: theme == .standard ? .windowBackgroundColor : theme.palette.windowBackground))
+            .clipShape(.rect(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color(nsColor: dark ? NSColor(white: 0.42, alpha: 0.9) : NSColor(white: 0.72, alpha: 0.9)), lineWidth: 0.5)
+            }
+        let host = NSHostingController(rootView: rootView)
+        let popWindow = FrontWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 420),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        popWindow.isReleasedWhenClosed = false
+        popWindow.isOpaque = false
+        popWindow.backgroundColor = .clear
+        popWindow.colorSpace = .sRGB
+        popWindow.contentViewController = host
+        popWindow.layoutIfNeeded()
+        RunLoop.main.run(until: .now.addingTimeInterval(0.15))
+        host.view.layoutSubtreeIfNeeded()
+        let measured = host.view.fittingSize
+        let popSize = NSSize(width: ceil(max(380, measured.width)), height: ceil(max(120, measured.height)))
+        popWindow.setContentSize(popSize)
+        popWindow.layoutIfNeeded()
+        RunLoop.main.run(until: .now.addingTimeInterval(0.15))
+        host.view.layoutSubtreeIfNeeded()
+        let popRep = NSBitmapImageRep.canvas(popSize)
+        host.view.cacheDisplay(in: host.view.bounds, to: popRep)
+        let popImage = popRep.cgImage!
+
+        let statusButton = Self.findButton(in: window.contentView!.superview!) {
+            $0.accessibilityLabel() == MarketStatusSummary.label
+        }
+        let anchorRect = statusButton.map { $0.convert($0.bounds, to: nil) }
+            ?? NSRect(x: baseSize.width - 38, y: 12, width: 20, height: 18)
+        let margin = 16.0
+        let popX = min(max(anchorRect.maxX - popSize.width, margin), baseSize.width - popSize.width - margin)
+        let popY = min(anchorRect.maxY + 10, baseSize.height - popSize.height - margin)
 
         return .draw(baseSize) {
             NSImage(cgImage: base, size: baseSize).draw(in: NSRect(origin: .zero, size: baseSize))

@@ -16,6 +16,18 @@ struct SelectionTotalReadout: View {
     }
 }
 
+/// As wide as the narrowest form of the readout, and never drawn. The footer keeps this much room for it.
+struct SelectionTotalRoom: View {
+    let workspace: TallyWorkspace
+    let surface: TallyWorkspace.Surface
+
+    var body: some View {
+        if let narrowest = workspace.selectionTotal(on: surface)?.layouts.last {
+            Text(SelectionTotal.text(of: narrowest)).fixedSize().hidden()
+        }
+    }
+}
+
 struct SelectionTotalLabel: View {
     let total: SelectionTotal
     /// Copies the value named `sum` or `average`.

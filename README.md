@@ -7,7 +7,7 @@ Tally is a native macOS calculation notepad. Type one calculation per line on th
   <img src="docs/media/tally-light.png" width="820" alt="A Tally window with a note about a weekend trip, its lines numbered on the left. Hotel, dinner, and coffee are tagged by who paid, followed by split #an #lan #minh showing minh→an 86.17 USD · lan→an 14.17 USD, a tip with a line reference, half a bitcoin, 100 FPT shares, and 2 chỉ vàng in dong, and kilometers in miles.">
 </picture>
 
-<sub>Sample prices</sub>
+<sub>Fictional rates and prices, shown to illustrate the interface.</sub>
 
 ## Install
 
@@ -122,7 +122,7 @@ Select text that touches two or more lines with results, and the footer of the w
 
 ## Split costs with tags
 
-<img src="docs/media/group-trip.gif" width="680" alt="Animation: typing a Vietnamese note about a trip to Đà Lạt. Bus, homestay, dinner, and coffee are tagged #an, #minh, or #lan; #an total shows 1.150.000, and chia đều #an #minh #lan settles on two rows as lan→minh 750.000 · and an→minh 250.000.">
+<img src="docs/media/group-trip.gif" width="680" alt="Animation: typing a Vietnamese note about a trip to Đà Lạt. Bus, homestay, dinner, and coffee are tagged #an, #minh, or #lan; #an total shows 1.150.000, and chia đều #an #minh #lan settles on two rows as lan→minh 750.000 and an→minh 250.000.">
 
 ```text
 Ăn tối 300K #an
@@ -227,7 +227,7 @@ Long lines wrap in the editor, and each result stays beside the first line of it
 
 <img src="docs/media/coins-and-stocks.gif" width="680" alt="Animation: typing BTC to USD and $FPT shows the price of one coin and one share. Then 0.5 BTC to VND, 100 $FPT, 10 $AAPL to VND, and 2 chỉ vàng each show an amount in dong, and total adds them up to 1,337,000,000 ₫.">
 
-<sub>Sample prices</sub>
+<sub>Fictional rates and prices, shown to illustrate the interface.</sub>
 
 ```text
 0.5 BTC to VND
@@ -293,7 +293,7 @@ Prices come from PNJ's public price board, the one behind [its gold price page](
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/quick-notepad-dark.png">
-  <img src="docs/media/quick-notepad-light.png" width="600" alt="The quick notepad, a small panel with a lunch order, its total, and the total plus 10%. Buttons at the top switch notes and open the full window.">
+  <img src="docs/media/quick-notepad-light.png" width="600" alt="The quick notepad, a small panel with a lunch order, its total, and the total plus 10%. Buttons at the top switch notes and open the full window, and a clock button sits at the bottom right of the footer.">
 </picture>
 
 Click Tally’s circled **=** icon once in the macOS menu bar. The quick notepad opens beneath it with the editor focused, so you can type immediately. Press **Escape**, click outside the panel, or click the icon again to dismiss it.
@@ -303,6 +303,7 @@ The panel and full window share the selected notepad, autosave, and settings. Ea
 - Click the notepad title to switch notes, or choose **New Notepad** or **New from Template**. The list uses the same most-recent-first order as the full window and **⌘1**–**⌘9**.
 - Click the diagonal arrows (**Open Full Window**) to continue in the full window.
 - Click **…** (**More Actions**) to search all notepads, copy or export the current notepad with results, insert the default currency, start a note from a template (**New from Template**, right after **Insert Default Currency**), check for updates, open **Settings…**, or quit Tally.
+- Click the clock button at the bottom right to inspect currency rates and any prices the note uses or choose **Refresh Rates**; pressing **Escape** once closes that popover, and pressing it again dismisses the panel.
 
 ## Manage notepads and settings
 
@@ -319,7 +320,7 @@ The panel and full window share the selected notepad, autosave, and settings. Ea
   <img src="docs/media/template-light.png" width="760" alt="A Tally window showing the Mua vàng template opened via New from Template, with the caret at số_chỉ = 2 and sample PNJ gold prices for SJC bars, buying back, 999.9 rings, one lượng in dong and USD, and how many chỉ 50 million dong buys.">
 </picture>
 
-<sub>Sample prices</sub>
+<sub>Fictional rates and prices, shown to illustrate the interface.</sub>
 
 **New from Template** follows **New Notepad** in the full window's notes dropdown, in the **File** menu, and in the quick notepad's notes menu (the notepad title). The quick notepad's **…** (**More Actions**) menu has it too, after **Insert Default Currency**. Each template is a Vietnamese note that shows a few things Tally can do, with invented names and round amounts:
 
@@ -399,7 +400,7 @@ Codes appear only in images, never in the editor or in plain text and Markdown.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/settings-dark.png">
-  <img src="docs/media/settings-light.png" width="820" alt="All five tabs of Tally's Settings window: General (Appearance, Color Theme, and Shortcut), Editor (Editor font and size, and Results number format, decimal places, and default currency), Transfers (Vietcombank, an invented account number and holder name, #an tag, and the transfer QR codes toggle), Backups (daily backup toggle, folder, Backup Now, Restore, and last backup status), and Updates (automatic check toggle, Version 1.5.0, Check Now, and up-to-date status).">
+  <img src="docs/media/settings-light.png" width="820" alt="All five tabs of Tally's Settings window: General (Appearance, Color Theme, and Shortcut), Editor (Editor font and size, and Results number format, decimal places, and default currency), Transfers (Vietcombank, an invented account number and holder name, #an tag, and the transfer QR codes toggle), Backups (daily backup toggle, folder, Backup Now, Restore, and last backup status), and Updates (automatic check toggle, Version 1.5.1, Check Now, and up-to-date status).">
 </picture>
 
 - **Settings → General** controls **Appearance** (**System**, **Light**, or **Dark**, applied immediately across all windows), **Color Theme** (**Default**, **Ocean**, **Forest**, **Amber**, and **Violet**, each with light and dark variants), and the **Shortcut** group: click **Record…** beside **Show or Hide Full Window** and press a letter, number, symbol, Space, or arrow with at least two of Control, Option, Shift, and Command to toggle the full window. Escape cancels recording, **Clear** disables the shortcut, and macOS reports conflicts.<br>
@@ -416,7 +417,7 @@ Codes appear only in images, never in the editor or in plain text and Markdown.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/update-available-dark.png">
-  <img src="docs/media/update-available-light.png" width="760" alt="A Tally window with the accented outline arrow update indicator in the toolbar and its popover open beneath it, showing a sample newer version (Tally 1.6.0 is available, You have 1.5.0, What's New) with Skip This Version and Update Now buttons.">
+  <img src="docs/media/update-available-light.png" width="760" alt="A Tally window with the accented outline arrow update indicator in the toolbar and its popover open beneath it, showing a sample newer version (Tally 1.6.0 is available, You have 1.5.1, What's New) with Skip This Version and Update Now buttons.">
 </picture>
 
 <sub>Sample update</sub>
@@ -430,9 +431,18 @@ Tally checks GitHub Releases for a newer stable version at launch and at most on
 
 ## Currency rates offline
 
-Tally loads a local snapshot before requesting the latest USD table from the public currency-api feed. It refreshes at startup. While it runs, it checks every hour, after the Mac wakes, and when activated, and downloads again when the table is not dated today (UTC) or is more than 12 hours old. If the first source still has an older day, Tally also asks the second and keeps the newer table. Click the rate status at the bottom of the window to inspect the date or choose **Refresh Rates**.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/rates-status-dark.png">
+  <img src="docs/media/rates-status-light.png" width="820" alt="A Tally window with a Savings note converting 500 USD and 0.5 BTC to dong, pricing 100 FPT shares and 2 chỉ vàng, and totaling them to 1,299,500,000 ₫. The footer shows Powered by CoinGecko next to the clock button, with its popover open above it listing current currency rates, CoinGecko coin prices, Yahoo Finance stock prices, PNJ gold prices, Data sources and privacy, and Refresh Rates.">
+</picture>
 
-A failed refresh leaves the last available table in use. Tally stores downloaded rates in `~/Library/Application Support/Tally/exchange-rates.json` and marks a table stale after more than two UTC calendar days. The status describes the table as a whole. Individual pairs missing from it can use rounded bundled rates dated **January 1, 2025**, even when the status shows a recent refresh.
+<sub>Fictional rates and prices, shown to illustrate the interface. Illustration of the popover; the popover is drawn for this image.</sub>
+
+Tally loads a local snapshot before requesting the latest USD table from the public currency-api feed at startup. While it runs, automatic checks run every hour, after the Mac wakes, and when activated, downloading again when the table is not dated today (UTC) or is more than 12 hours old (subject to backoff after an error). Choosing **Refresh Rates** manually requests the currency table regardless of that automatic schedule, and asks Tally to check the open note's market prices subject to their own schedules. If the first currency source fails or returns a table older than today (UTC), Tally also asks the second and keeps the newer table.
+
+The small clock button at the right of the footer, in both the window and the quick notepad, always reports the health of the currency table and adds rows for coins, stocks, and gold when the open note uses them, including prices it is still waiting for. Click it to open a popover showing whether each source is current, stale, missing, or using a fallback, along with dates, source notes, refresh errors, a hint when no coin row is shown, a **Data sources and privacy** link, and **Refresh Rates**. The button shows a warning badge when the currency table or a relevant market source is stale, missing, loading for the first time, using a bundled fallback rate, or using a gold price board updated more than a day ago; the badge also appears on time if rates or prices grow stale while the note sits idle. Resting the pointer on the button shows that one reason—naming the pair when a single bundled fallback pair is the only warning on a current or cached table—or a count when several sources need attention; the full details are always in the popover. A failed refresh shows in the popover's details for that source, a currency retry in progress can temporarily replace the currency error with "Checking for updated rates…", and an error by itself does not raise the badge while the data on hand is still current.
+
+A failed refresh leaves the last available table in use. Tally stores downloaded rates in `~/Library/Application Support/Tally/exchange-rates.json` and marks a table stale after more than two UTC calendar days. The date describes the table as a whole. Individual pairs missing from a recent table can use rounded bundled rates dated **January 1, 2025**; while a result uses such a pair, the button shows its badge, the popover lists the fallback pairs, and the tooltip names the pair when it is the only warning.
 
 ### Coin prices
 
@@ -442,11 +452,11 @@ Tally checks for new coin prices when you edit or open a note, switch to Tally, 
 
 CoinGecko prices are kept in memory only, for at most 24 hours. Offline, and until the next request after you reopen Tally, coins use the daily table. The eight coins that only CoinGecko has stay blank then, and resting the pointer on the empty result says why.
 
-The status at the bottom of the window shows the time of the oldest coin price in the note and marks it stale after an hour. No coin prices are bundled with the app, so a coin without a known price leaves its result blank.
+The coin line behind the footer's clock button appears while a displayed result uses a coin (including a plain amount such as `0.5 BTC`) or a line waits for a coin's price. It shows the oldest price in use—a UTC date when it comes from the daily table, or a date and time from CoinGecko—and marks it stale after an hour. While a result in the note comes from a CoinGecko price, **Powered by CoinGecko** stays in the footer next to the button and under the coin line in the popover. No coin prices are bundled with the app, so a coin without a known price leaves its result blank.
 
 ### Stock prices
 
-Tally looks up the tickers in the open note about a second after you stop typing, and again when you edit or open a note, switch to Tally, or choose **Refresh Rates**. It asks for each ticker at most once every five minutes, only while Tally is in use. It checks an unknown ticker again after a day. After an error or a refusal by Yahoo or VNDirect, it stops asking that service for at least ten minutes and keeps using the other. Prices are stored in `~/Library/Application Support/Tally/stock-prices.json` for offline use. The status at the bottom of the window shows when the oldest one was fetched and from where, and marks it stale after an hour.
+Tally looks up the tickers in the open note about a second after you stop typing, and again when you edit or open a note, switch to Tally, or choose **Refresh Rates**. It asks for each ticker at most once every five minutes, only while Tally is in use. It checks an unknown ticker again after a day. After an error or a refusal by Yahoo or VNDirect, it stops asking that service for at least ten minutes and keeps using the other. Prices are stored in `~/Library/Application Support/Tally/stock-prices.json` for offline use. The stock line behind the footer's clock button shows when the oldest one was fetched and from where, and marks it stale after an hour.
 
 ### Gold prices
 
@@ -454,7 +464,7 @@ Tally asks for gold prices when the open note uses a gold phrase, on the same oc
 
 The boards are unofficial, so when fetching Tally rejects a price that looks wrong: a buying price above the selling price, a gap of more than 10% between them, the same product listed twice with different prices, a newly fetched board last updated more than 30 days ago, or a price less than half or more than twice that of world gold. World gold comes from the daily currency table, and only counts while the table is at most a week old and not dated in the future. Without it, a price must be between 40 and 500 million dong per lượng. A newly fetched price that fails is never shown or stored. A usable one replaces the stored price, unless the same board gave Tally a newer one.
 
-Prices already cached in `~/Library/Application Support/Tally/gold-prices.json` stay available offline. The status at the bottom of the window shows when they were fetched and marks them stale after an hour. If a cached board was last updated more than a day ago, the status labels it with its age, however recently Tally fetched it. No gold prices are bundled with the app, so without a stored price a gold line has no result, and resting the pointer there says why.
+Prices already cached in `~/Library/Application Support/Tally/gold-prices.json` stay available offline. The gold line behind the footer's clock button shows when they were fetched and marks them stale after an hour. If a price board was last updated more than a day ago, the line labels it with its age and raises the warning badge, however recently Tally fetched it. No gold prices are bundled with the app, so without a stored price a gold line has no result, and resting the pointer there says why.
 
 ### Bundled currency rates
 
@@ -466,10 +476,10 @@ Your notes stay on this Mac. Tally contacts these services:
 
 | Address | When | What it receives |
 | --- | --- | --- |
-| `cdn.jsdelivr.net`, and `latest.currency-api.pages.dev` if that fails or is a day behind | At launch, then at most once an hour until today's table is out, and every 12 hours after that | A request for the whole USD table |
+| `cdn.jsdelivr.net`, and `latest.currency-api.pages.dev` if the first fails or returns a table older than today (UTC) | At launch, on automatic checks when due (hourly until today's UTC table is fetched, every 12 hours after, subject to backoff), or when you choose **Refresh Rates** | A request for the whole USD table |
 | `api.coingecko.com` | While the open note uses a coin | The full list of coins above, whichever one you use |
-| `query1.finance.yahoo.com` | While the open note uses a HOSE or US ticker, or one Tally doesn't know, typed with `$` | Those tickers, one request each |
-| `api-finfo.vndirect.com.vn` | While the open note uses a ticker on the HNX and UPCoM list, typed with `$` | Those tickers, one request each |
+| `query1.finance.yahoo.com` | While the open note uses a HOSE or US ticker, or one Tally doesn't know, typed with `$` | Those tickers, one request per lookup |
+| `api-finfo.vndirect.com.vn` | While the open note uses a ticker on the HNX and UPCoM list, typed with `$` | Those tickers, one request per lookup |
 | `edge-api.pnj.io`, and `edge-cf-api.pnj.io` if that has no usable SJC price | While the open note uses a gold phrase, at most once every five minutes each | A request for the whole price board, whichever gold you use |
 | `github.com` (and GitHub release downloads when you click **Update Now**) | At launch and at most once every 24 hours while running when **Automatically check for updates** is on, or when you check manually | A plain `GET` to `/minhtu2501/tally/releases/latest` to read its redirect. **Update Now** requests the release DMG and `.sha256`. |
 
@@ -507,15 +517,15 @@ scripts/package-release.sh /path/to/output
 
 It builds with `xcodebuild` into a temporary folder, signs with `codesign -s -`, creates `Tally-<version>.dmg` with `hdiutil`, and prints its SHA-256. The version comes from `MARKETING_VERSION` in the Xcode project.
 
-To redraw the pictures in this README after changing the interface, run `scripts/render-readme-media.sh`. It draws the app's own views offscreen, with invented notes and either the bundled currency rates or fixed sample prices, into `docs/media/`.
+To redraw the pictures in this README after changing the interface, run `scripts/render-readme-media.sh`. It draws the app's own views offscreen, with invented notes and offline sample rates and prices, into `docs/media/`.
 
 ## Architecture
 
 - `Tally/TallyApp.swift` launches `TallyScenes`, which provides the full window, Settings, and app commands. `TallyWorkspace` installs the menu bar item through `TallyQuickPanelController`, which anchors an AppKit `NSPanel` beneath the item and manages focus and dismissal.
 - The panel and full window use separate editor hosts backed by the same `NoteLibrary`. Both route edits through `TallyWorkspace` and share each note’s undo manager. `NoteBackupStore` and `NoteBackupController` handle coordinated atomic snapshot writes, retention pruning, daily scheduling, and validated copy-restore (including legacy v1 note files and `Notes` folders). `AppVersion`, `AppUpdateInstaller`, and `AppUpdateController` handle GitHub release checks, SHA-256 and codesign verification, read-only DMG inspection, restorable in-place app replacement, and relaunch. `Tally/Settings/` stores preferences in UserDefaults, defines every theme palette in `ColorTheme.swift`, registers the global shortcut for the full window, and presents Settings tabs and `BackupRestoreSheet`.
-- `Tally/Editor/` embeds an AppKit `NSTextView` in SwiftUI. Edits start a 40 ms debounce. Evaluation runs off the main actor, checks cancellation between lines, and publishes the latest revision. Line-local UTF-16 spans map highlighting and results to document positions. `SelectionTotal.swift` and `Tally/App/SelectionTotalReadout.swift` compute and show the footer readout for selected lines, and `Tally/App/NoteTemplates.swift` defines the built-in Vietnamese templates and menus.
+- `Tally/Editor/` embeds an AppKit `NSTextView` in SwiftUI. Edits start a 40 ms debounce. Evaluation runs off the main actor, checks cancellation between lines, and publishes the latest revision. Line-local UTF-16 spans map highlighting and results to document positions. `SelectionTotal.swift` and `Tally/App/SelectionTotalReadout.swift` compute and show the footer readout for selected lines, `Tally/App/MarketStatusSummary.swift` and `MarketStatusControl.swift` drive the footer's clock button and popover, and `Tally/App/NoteTemplates.swift` defines the built-in Vietnamese templates and menus.
 - References are plain text in the note. When an edit adds or removes lines, `LineReferenceTracker` works out where each referenced line went, and `TallyEditorView` writes the new numbers before the edit reaches the note, or once an input method finishes composing. `DocumentDifference` lets undo and the other window replace only the numbers that changed.
-- `TallyEngine/Sources/Core/` defines the UI-free, Sendable contracts. `TallyParser` produces a typed syntax tree and tokens per line. `TallyEvaluator` tracks variables and aggregates for one document pass and returns a `LineResult` for every physical line, including trailing blanks. `TallyFormatter` converts typed values to localized text. `TallyEngine/Sources/Eval/` also implements settle-up (`Settlement.swift`), amounts in Vietnamese words (`AmountInWords.swift`), and gross/net salary (`SalaryCalculator.swift`).
+- `TallyEngine/Sources/Core/` defines the UI-free, Sendable contracts. `TallyParser` produces a typed syntax tree and tokens per line. `TallyEvaluator` tracks variables and aggregates for one document pass and returns a `LineResult` for every physical line, including trailing blanks, with the exchange rates that line looked up. `TallyFormatter` converts typed values to localized text. `TallyEngine/Sources/Eval/` also implements settle-up (`Settlement.swift`), amounts in Vietnamese words (`AmountInWords.swift`), and gross/net salary (`SalaryCalculator.swift`).
 - The evaluation context injects `TallyUnits`, a currency snapshot, `CalendarDateEvaluator`, a clock, and a zone provider. The evaluator samples the clock once per pass. `TallyEngine/Sources/DateTime/LunarCalendar.swift` and `LunarMonths.swift` implement the 1900–2100 Vietnamese lunar calendar. `CurrencyRateService` and `CoinPriceService` handle networking and cache writes outside the evaluation path. `CoinCatalog` holds the reviewed coin list and each coin's fixed CoinGecko ID. `StockPriceService` does the same for stocks through the `StockQuoteSource` protocol, which `YahooFinance.swift` and `VNDirect.swift` implement. `VietnameseListings.swift` lists the HNX and UPCoM tickers that go to VNDirect. `GoldPriceService` does the same for gold through the `GoldPriceSource` protocol, which `PNJGold.swift` implements. `GoldPriceChecks.swift` decides which prices are usable, and `GoldPhraseParser.swift` reads gold phrases.
 - `TallyEngine/Sources/Transfers/` picks the transfers that get a QR code and writes each code's text. `VietnameseBanks.swift` is the bank list, with its date and sources. `Tally/App/TransferCodeSection.swift` draws the codes with Core Image.
 - SwiftPM discovers Swift files under `TallyEngine/Sources/` and `Tests/`. Xcode tracks the synchronized `Tally/` folder. Keep filenames unique within each target.

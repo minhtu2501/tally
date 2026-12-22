@@ -40,7 +40,38 @@ private struct ResultsFormatter: ValueFormatting {
     func numberLocale(for locale: Locale) -> Locale { numberLocale ?? locale }
 }
 
-struct RateSummary {
+/// Each stock provider's last answer, so that the failure of one is known until that one answers again,
+/// whatever the other does. The service reports one error for both, and none when it sent no request.
+actor StockAnswers {
+    private(set) var errors: [StockProvider: String] = [:]
+
+    nonisolated func watching(_ source: any StockQuoteSource, as provider: StockProvider) -> any StockQuoteSource {
+        Watched(source: source, provider: provider, answers: self)
+    }
+
+    private func note(_ error: (any Error)?, from provider: StockProvider) {
+        errors[provider] = error?.localizedDescription
+    }
+
+    private struct Watched: StockQuoteSource {
+        let source: any StockQuoteSource
+        let provider: StockProvider
+        let answers: StockAnswers
+
+        func quote(for symbol: String, in market: StockMarket, now: Date) async throws -> StockQuote? {
+            do {
+                let quote = try await source.quote(for: symbol, in: market, now: now)
+                await answers.note(nil, from: provider)
+                return quote
+            } catch {
+                await answers.note(error, from: provider)
+                throw error
+            }
+        }
+    }
+}
+
+struct RateSummary: Equatable {
     enum Kind { case current, cached, stale, fallback, unavailable }
 
     let kind: Kind
@@ -62,6 +93,11 @@ struct RateSummary {
             let age = calendar.dateComponents([.day], from: rate.asOf, to: calendar.startOfDay(for: now)).day ?? 0
             kind = age > 2 ? .stale : (rate.source == .cache ? .cached : .current)
         }
+    }
+
+    /// When a table that isn't stale yet will be, at the start of its third UTC day after `date`.
+    var staleAt: Date? {
+        kind == .current || kind == .cached ? date?.addingTimeInterval(3 * MarketStatusAging.day) : nil
     }
 
     var title: String {

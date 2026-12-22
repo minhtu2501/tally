@@ -20,6 +20,7 @@ struct TallyEditor: NSViewRepresentable {
     private let onResultsResize: ((CGFloat?, Bool) -> Void)?
     private let onSelectionChange: ((NSRange) -> Void)?
     private let onSelectionTotalChange: ((SelectionTotal?) -> Void)?
+    private let onRateUsageChange: ((RateUsage) -> Void)?
 
     init(
         document: Binding<String>,
@@ -29,7 +30,8 @@ struct TallyEditor: NSViewRepresentable {
         resultsWidth: CGFloat? = nil,
         onResultsResize: ((_ width: CGFloat?, _ finished: Bool) -> Void)? = nil,
         onSelectionChange: ((NSRange) -> Void)? = nil,
-        onSelectionTotalChange: ((SelectionTotal?) -> Void)? = nil
+        onSelectionTotalChange: ((SelectionTotal?) -> Void)? = nil,
+        onRateUsageChange: ((RateUsage) -> Void)? = nil
     ) {
         _document = document
         self.services = services
@@ -39,6 +41,7 @@ struct TallyEditor: NSViewRepresentable {
         self.onResultsResize = onResultsResize
         self.onSelectionChange = onSelectionChange
         self.onSelectionTotalChange = onSelectionTotalChange
+        self.onRateUsageChange = onRateUsageChange
     }
 
     func makeCoordinator() -> Coordinator {
@@ -54,6 +57,7 @@ struct TallyEditor: NSViewRepresentable {
 
     func updateNSView(_ view: TallyEditorView, context: Context) {
         context.coordinator.document = $document
+        context.coordinator.onRateUsageChange = onRateUsageChange
         view.setFont(font)
         view.setTheme(theme)
         view.onResultsResize = onResultsResize
@@ -69,6 +73,7 @@ struct TallyEditor: NSViewRepresentable {
     static func dismantleNSView(_ view: TallyEditorView, coordinator: Coordinator) {
         // The selection goes with the editor, and so does its readout.
         view.onSelectionTotalChange?(nil)
+        coordinator.onRateUsageChange?(RateUsage())
         view.textView.delegate = nil
         coordinator.stop()
     }
@@ -77,6 +82,8 @@ struct TallyEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         weak var view: TallyEditorView?
         var document: Binding<String>?
+        /// Hears, in the same turn as the results appear, which rates they were worked out with.
+        var onRateUsageChange: ((RateUsage) -> Void)?
         private var services: Services?
         private var locale: Locale?
         private var scheduledDocument: String?
@@ -167,8 +174,9 @@ struct TallyEditor: NSViewRepresentable {
                     try await Task.sleep(for: .milliseconds(40))
                     let results = try services.evaluator.evaluate(source, context: services.context)
                     let presentation = try EditorPresentation(results: results, formatter: services.formatter, locale: locale)
+                    let rates = RateUsage(of: results, shownBy: presentation, rates: services.context.exchangeRates)
                     try Task.checkCancellation()
-                    await self?.publish(presentation, of: source, textRevision: textRevision, for: currentRevision)
+                    await self?.publish(presentation, rates: rates, of: source, textRevision: textRevision, for: currentRevision)
                 } catch {
                     // A cancelled or failed pass leaves the previous presentation in place.
                 }
@@ -181,6 +189,7 @@ struct TallyEditor: NSViewRepresentable {
             revision += 1
             view = nil
             document = nil
+            onRateUsageChange = nil
         }
 
         /// Whether the gutter and colors show the evaluation of `source`, and no newer one is on its way.
@@ -189,12 +198,13 @@ struct TallyEditor: NSViewRepresentable {
         }
 
         private func publish(
-            _ presentation: EditorPresentation, of source: String, textRevision: Int?, for currentRevision: Int
+            _ presentation: EditorPresentation, rates: RateUsage, of source: String, textRevision: Int?, for currentRevision: Int
         ) {
             guard revision == currentRevision else { return }
             publishedDocument = source
             publishedRevision = currentRevision
             view?.show(presentation, forTextRevision: textRevision)
+            onRateUsageChange?(rates)
         }
     }
 }
