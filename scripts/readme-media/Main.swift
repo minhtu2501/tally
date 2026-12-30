@@ -149,7 +149,7 @@ enum Main {
         let gapY = 20.0
         let pad = 24.0
         let makeUpToDate = Stage.makeStaticUpdateController(
-            currentVersion: "1.5.1", latestVersion: "1.5.1", checkDate: sampleDate
+            currentVersion: "1.5.2", latestVersion: "1.5.2", checkDate: sampleDate
         )
         for dark in [false, true] {
             let general = Stage.settingsImage(tab: .general, dark: dark)
@@ -244,7 +244,7 @@ enum Main {
             """
         let sampleDate = ISO8601DateFormatter().date(from: "2025-01-01T09:00:00Z")!
         let makeUpdate = Stage.makeStaticUpdateController(
-            currentVersion: "1.5.1", latestVersion: "1.6.0", checkDate: sampleDate
+            currentVersion: "1.5.2", latestVersion: "1.6.0", checkDate: sampleDate
         )
         for dark in [false, true] {
             let stage = Stage(

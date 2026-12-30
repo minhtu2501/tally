@@ -1,4 +1,4 @@
-# Tally
+# <img src="docs/media/app-icon.png" width="36" height="36" alt="" align="top"> Tally
 
 Tally is a native macOS calculation notepad. Type one calculation per line on the left. The results on the right update as you edit. Click a result to reuse it on a line below, or Command-click to copy it.
 
@@ -400,7 +400,7 @@ Codes appear only in images, never in the editor or in plain text and Markdown.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/settings-dark.png">
-  <img src="docs/media/settings-light.png" width="820" alt="All five tabs of Tally's Settings window: General (Appearance, Color Theme, and Shortcut), Editor (Editor font and size, and Results number format, decimal places, and default currency), Transfers (Vietcombank, an invented account number and holder name, #an tag, and the transfer QR codes toggle), Backups (daily backup toggle, folder, Backup Now, Restore, and last backup status), and Updates (automatic check toggle, Version 1.5.1, Check Now, and up-to-date status).">
+  <img src="docs/media/settings-light.png" width="820" alt="All five tabs of Tally's Settings window: General (Appearance, Color Theme, and Shortcut), Editor (Editor font and size, and Results number format, decimal places, and default currency), Transfers (Vietcombank, an invented account number and holder name, #an tag, and the transfer QR codes toggle), Backups (daily backup toggle, folder, Backup Now, Restore, and last backup status), and Updates (automatic check toggle, Version 1.5.2, Check Now, and up-to-date status).">
 </picture>
 
 - **Settings → General** controls **Appearance** (**System**, **Light**, or **Dark**, applied immediately across all windows), **Color Theme** (**Default**, **Ocean**, **Forest**, **Amber**, and **Violet**, each with light and dark variants), and the **Shortcut** group: click **Record…** beside **Show or Hide Full Window** and press a letter, number, symbol, Space, or arrow with at least two of Control, Option, Shift, and Command to toggle the full window. Escape cancels recording, **Clear** disables the shortcut, and macOS reports conflicts.<br>
@@ -417,7 +417,7 @@ Codes appear only in images, never in the editor or in plain text and Markdown.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/update-available-dark.png">
-  <img src="docs/media/update-available-light.png" width="760" alt="A Tally window with the accented outline arrow update indicator in the toolbar and its popover open beneath it, showing a sample newer version (Tally 1.6.0 is available, You have 1.5.1, What's New) with Skip This Version and Update Now buttons.">
+  <img src="docs/media/update-available-light.png" width="760" alt="A Tally window with the accented outline arrow update indicator in the toolbar and its popover open beneath it, showing a sample newer version (Tally 1.6.0 is available, You have 1.5.2, What's New) with Skip This Version and Update Now buttons.">
 </picture>
 
 <sub>Sample update</sub>
